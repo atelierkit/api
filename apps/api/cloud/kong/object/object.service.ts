@@ -1,5 +1,10 @@
 // 外部依赖
-import { HttpException, HttpStatus, Injectable } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  Injectable,
+} from '@nestjs/common';
 // 内部依赖
 import { kongRequest } from '../kong.request.js';
 import { KongService } from '../kong.service.js';
@@ -13,7 +18,8 @@ const MAX_PAGES = 100;
  * KONG 站点下的对象服务
  *
  * 注 1：Kong 各对象（路由 / 服务 / 用户 / 证书 / 插件 / 上游）在 Admin API 上是同一套 REST 形状
- * （`GET|POST /{type}`、`GET|PATCH|DELETE /{type}/{id}`），故一个服务管全部类型，不按类型拆
+ * （`GET|POST /{type}`、`GET|PATCH|DELETE /{type}/{id}`），故一个服务管全部类型，不按类型拆；
+ * 唯一的例外是 `targets` —— 它挂在 `/upstreams/{upstream}/targets` 下，路径由所属上游拼出
  * 注 2：两处实现细节值得记住 —— 分页按响应里的 `offset` 自行拼查询串（Kong 的 `next` 是完整 URL，
  * 直接拼会变成 `http://host:8001http://...`）；证书的域名与有效期在后端解析（见 `certificate.util.ts`）
  */
@@ -31,11 +37,18 @@ export class ObjectService {
    *
    * @param kongId 站点ID
    * @param type 对象类型
+   * @param parentId 父对象ID，注：`targets` 必填（所属上游）
    * @returns 对象清单
    */
-  async index(kongId: number, type: KongObjectType): Promise<KongObject[]> {
+  async index(
+    kongId: number,
+    type: KongObjectType,
+    parentId?: string,
+  ): Promise<KongObject[]> {
     /** Admin API 地址 */
     const base = await this.kongSrv.url(kongId);
+    /** 集合路径，注：`targets` 挂在 `/upstreams/{parentId}` 下 */
+    const collection = this.collectionOf(type, parentId);
     /** 汇总结果 */
     const rows: KongObject[] = [];
     /** 下一页游标，空串表示已到末页 */
@@ -44,8 +57,8 @@ export class ObjectService {
       /** 当前页请求路径，注：Kong 的分页参数是 `offset`，取上一页返回的游标 */
       const path: string =
         offset === ''
-          ? `/${type}`
-          : `/${type}?offset=${encodeURIComponent(offset)}`;
+          ? collection
+          : `${collection}?offset=${encodeURIComponent(offset)}`;
       /** 当前页响应 */
       const body: KongPage = await kongRequest<KongPage>(base, path);
       if (Array.isArray(body.data)) {
@@ -69,17 +82,22 @@ export class ObjectService {
    * @param kongId 站点ID
    * @param type 对象类型
    * @param id 对象ID（Kong 也接受 name）
+   * @param parentId 父对象ID，注：`targets` 必填（所属上游）
    * @returns 对象详情
    */
   async show(
     kongId: number,
     type: KongObjectType,
     id: string,
+    parentId?: string,
   ): Promise<KongObject> {
     /** Admin API 地址 */
     const base = await this.kongSrv.url(kongId);
     /** 对象详情 */
-    const row = await kongRequest<KongObject>(base, `/${type}/${id}`);
+    const row = await kongRequest<KongObject>(
+      base,
+      `${this.collectionOf(type, parentId)}/${id}`,
+    );
     return this.enrich(type, row);
   }
 
@@ -89,16 +107,18 @@ export class ObjectService {
    * @param kongId 站点ID
    * @param type 对象类型
    * @param value 对象数据，注：由 Kong 自行校验字段，后端不建模
+   * @param parentId 父对象ID，注：`targets` 必填（所属上游）
    * @returns 创建结果
    */
   async create(
     kongId: number,
     type: KongObjectType,
     value: Record<string, unknown>,
+    parentId?: string,
   ): Promise<KongObject> {
     /** Admin API 地址 */
     const base = await this.kongSrv.url(kongId);
-    return kongRequest<KongObject>(base, `/${type}`, {
+    return kongRequest<KongObject>(base, this.collectionOf(type, parentId), {
       method: 'POST',
       body: value,
     });
@@ -111,6 +131,7 @@ export class ObjectService {
    * @param type 对象类型
    * @param id 对象ID
    * @param value 对象数据，注：Kong 用 PATCH，只改提交的字段
+   * @param parentId 父对象ID，注：`targets` 必填（所属上游）
    * @returns 更新结果
    */
   async update(
@@ -118,13 +139,18 @@ export class ObjectService {
     type: KongObjectType,
     id: string,
     value: Record<string, unknown>,
+    parentId?: string,
   ): Promise<KongObject> {
     /** Admin API 地址 */
     const base = await this.kongSrv.url(kongId);
-    return kongRequest<KongObject>(base, `/${type}/${id}`, {
-      method: 'PATCH',
-      body: value,
-    });
+    return kongRequest<KongObject>(
+      base,
+      `${this.collectionOf(type, parentId)}/${id}`,
+      {
+        method: 'PATCH',
+        body: value,
+      },
+    );
   }
 
   /**
@@ -133,16 +159,41 @@ export class ObjectService {
    * @param kongId 站点ID
    * @param type 对象类型
    * @param id 对象ID
+   * @param parentId 父对象ID，注：`targets` 必填（所属上游）
    */
   async destroy(
     kongId: number,
     type: KongObjectType,
     id: string,
+    parentId?: string,
   ): Promise<void> {
     /** Admin API 地址 */
     const base = await this.kongSrv.url(kongId);
     // 注：Kong 删除成功返回 204 空正文，故不解析响应
-    await kongRequest(base, `/${type}/${id}`, { method: 'DELETE' });
+    await kongRequest(base, `${this.collectionOf(type, parentId)}/${id}`, {
+      method: 'DELETE',
+    });
+  }
+
+  /**
+   * 对象所属的集合路径
+   *
+   * 注：Kong 的顶层对象都是 `/{type}`，只有 `targets` 是嵌套资源
+   * （`/upstreams/{upstream}/targets`）；漏传 `parentId` 时直接 400，
+   * 不能让路径退化成 `/{targets}` 这种不存在的接口
+   *
+   * @param type 对象类型
+   * @param parentId 父对象ID
+   * @returns 以 `/` 开头的集合路径
+   */
+  private collectionOf(type: KongObjectType, parentId?: string): string {
+    if (type !== 'targets') {
+      return `/${type}`;
+    }
+    if (parentId === undefined || parentId === '') {
+      throw new BadRequestException('目标必须指定所属上游！');
+    }
+    return `/upstreams/${parentId}/targets`;
   }
 
   /**

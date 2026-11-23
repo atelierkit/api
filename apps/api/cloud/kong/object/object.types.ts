@@ -1,16 +1,30 @@
 /**
- * 站点下可管理的 KONG 对象类型
+ * 站点下可管理的 KONG 顶层对象类型
  *
  * 注 1：类型会直接拼进 Admin API 的路径（`/{type}`），因此必须用白名单校验，不能放任前端传任意串
  * 注 2：六种对象与 Kong Admin API 的六个顶层集合一一对应（路由 / 服务 / 用户 / 证书 / 插件 / 上游）
  */
-export const KONG_OBJECT_TYPES = [
+export const KONG_TOP_LEVEL_TYPES = [
   'routes',
   'services',
   'consumers',
   'certificates',
   'plugins',
   'upstreams',
+] as const;
+
+/**
+ * 挂在某个上游下方的对象类型
+ *
+ * 注：Kong 的 target 不是顶层集合，路径是 `/upstreams/{upstream}/targets`，
+ * 上报时必须随请求带上 `parentId`（见 `object.dto.ts` 的 `KongObjectIndexDto`）
+ */
+export const KONG_NESTED_TYPES = ['targets'] as const;
+
+/** 站点下可管理的 KONG 对象类型（顶层 + 嵌套） */
+export const KONG_OBJECT_TYPES = [
+  ...KONG_TOP_LEVEL_TYPES,
+  ...KONG_NESTED_TYPES,
 ] as const;
 
 /** 站点下可管理的 KONG 对象类型 */

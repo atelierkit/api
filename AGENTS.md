@@ -43,9 +43,12 @@
 - **`apps/api/cloud/kong/object`**：站点下的**对象管理**，
   接口前缀 `cloud/kong/object/`（`index` / `show` / `create` / `update` / `destroy`，全部 POST + 请求体），控制器 `KongObjectController`。
   `kongs` / `kongs_logs` 只存站点自身 —— 对象全在 Kong 那边，本仓库不落库。五条约定：
-  1. **一个服务管六种对象**：Kong 的 `routes` / `services` / `consumers` / `certificates` / `plugins` / `upstreams` 在 Admin API 上是同一套 REST 形状
-     （`GET|POST /{type}`、`GET|PATCH|DELETE /{type}/{id}`），故 `ObjectService` 不按类型拆；类型白名单在 `object.types.ts` 的 `KONG_OBJECT_TYPES`。
-  2. **`type` / `id` 必须校验**：两者都会拼进 Admin API 路径，`type` 走 `@IsIn(KONG_OBJECT_TYPES)`，`id` 走 `@Matches` 的正则（首字符必须是字母数字，
+  1. **一个服务管七种对象（六种顶层 + 一种嵌套）**：Kong 的 `routes` / `services` / `consumers` / `certificates` / `plugins` / `upstreams` 在 Admin API 上是同一套 REST 形状
+     （`GET|POST /{type}`、`GET|PATCH|DELETE /{type}/{id}`），故 `ObjectService` 不按类型拆；类型白名单在 `object.types.ts`
+     （顶层的 `KONG_TOP_LEVEL_TYPES` + 嵌套的 `KONG_NESTED_TYPES` 合成 `KONG_OBJECT_TYPES`）。
+     **`targets` 是唯一的嵌套类型**：路径为 `/upstreams/{parentId}/targets`，请求必须带 `parentId`
+     （DTO 按类型校验，漏传由 `ObjectService.collectionOf` 报 400，不能退化成不存在的 `/targets`）。
+  2. **`type` / `id` / `parentId` 必须校验**：三者都会拼进 Admin API 路径，`type` 走 `@IsIn(KONG_OBJECT_TYPES)`，`id` 与 `parentId` 走 `@Matches` 的正则（首字符必须是字母数字，
      挡掉 `/` 与 `..`）。只写 `@IsNotEmpty` 等于把路径交给前端。
   3. **分页用 `offset` 自己拼**：Kong 的 `next` 是**完整 URL**（带 `size` 时是相对路径，无下一页时为 `null`，已实测 3.9.4），
      直接拼会变成 `http://host:8001http://...`；现在按响应里的 `offset` 逐页取（该字段只在还有下一页时出现），
@@ -59,6 +62,12 @@
      `{"message":"Not found"}`。`KongService.summary()` 并行取 `/`（version / edition / hostname / node_id / lua_version / 插件数）与
      `/status`（连接数 / `database.reachable`），合并成 `KongSummary` 下发；无数据库模式（DB-less）时 `database` 段不存在，`dbReachable` 给 `null`（不适用），
      与 `false`（不可达）分开。`/plugins/enabled` 在 3.x 返回 **`{ enabled_plugins: [...] }`**（2.x 才是数组），`KongService.plugin()` 统一成 `string[]`。
+  6. **上游寻址与目标（真机 3.9.4 只读核对，2026-11-23）**：service **没有** `upstream` 字段
+     （`/schemas/services` 只给 `id` / `name` / `protocol` / `host` / `port` / `path` / `retries` / 三个超时 / TLS 相关 / `enabled`），
+     要让服务走上游只能把 `host` 写成上游的**名字**（Kong 的 balancer 先按上游名匹配，未命中再走 DNS）——
+     前端因此把「地址 / 上游」做成二选一的表单形态，提交时 `url` 与 `host` 严格只留一边。
+     `/schemas/targets` 的 `target` 是「ip 或主机名 + 端口」、`weight` 范围 0–65535（默认 100）；
+     时间字段实测是**秒**（`/services` 的 `created_at` = `1793099653`），与 `/schemas/targets` 里 "milliseconds" 的描述不符，以真机为准。
 - **`apps/api/cloud/docker`**：Docker 宿主机管理模块，与 KONG 站点同一套
   「站点 + 站点下资源」的组织方式：`dockers` / `dockers_logs` 存连接配置，宿主机上的容器 / 镜像 / 数据卷 / 网络
   **不落库**。接口前缀 `cloud/docker`（资源在 `cloud/docker/object/`），全部 `@Allow('admin')`。九条约定：

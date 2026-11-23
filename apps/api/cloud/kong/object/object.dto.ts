@@ -1,5 +1,12 @@
 // 外部依赖
-import { IsIn, IsInt, IsObject, Matches, Min } from 'class-validator';
+import {
+  IsIn,
+  IsInt,
+  IsObject,
+  Matches,
+  Min,
+  ValidateIf,
+} from 'class-validator';
 // 内部依赖
 import type { KongObjectType } from './object.types.js';
 import { KONG_OBJECT_TYPES } from './object.types.js';
@@ -23,6 +30,17 @@ export class KongObjectIndexDto {
   /** 对象类型，注：白名单校验，值会拼进 Admin API 路径 */
   @IsIn(KONG_OBJECT_TYPES, { message: '对象类型不正确！' })
   type!: KongObjectType;
+
+  /**
+   * 父对象ID（仅嵌套类型需要，目前只有 `targets` → 所属上游）
+   *
+   * 注 1：同样会拼进路径（`/upstreams/{parentId}/targets`），故与 `id` 用同一套字符规则
+   * 注 2：`targets` 必须带，其余类型不带 —— 校验按类型切换，但传了就得合法
+   * （否则非 `targets` 类型乱传一个含 `/` 的值也不会被发现）
+   */
+  @ValidateIf((dto: KongObjectIndexDto) => dto.type === 'targets' || dto.parentId !== undefined)
+  @Matches(ID_PATTERN, { message: '父对象ID格式不正确！' })
+  parentId?: string;
 }
 
 /**

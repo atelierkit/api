@@ -1,5 +1,10 @@
 // 外部依赖
-import { HttpException, HttpStatus, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  HttpException,
+  HttpStatus,
+  NotFoundException,
+} from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // 内部依赖
 import { KongService } from '../kong.service.js';
@@ -246,6 +251,77 @@ describe('ObjectService', () => {
         'http://kong:8001/routes/abc',
       );
       expect(fetchMock.mock.calls[0][1]?.method).toBe('DELETE');
+    });
+  });
+
+  describe('targets（挂在 upstream 下的嵌套集合）', () => {
+    it('清单走 /upstreams/{parentId}/targets，并沿用 offset 翻页', async () => {
+      /** fetch 替身 */
+      const fetchMock = stubFetch(
+        { data: [{ id: 't1', target: '10.0.0.1:8080' }], offset: 'next' },
+        { data: [{ id: 't2', target: '10.0.0.2:8080' }] },
+      );
+      /** 被测服务 */
+      const { service } = serviceOf();
+      expect(await service.index(3, 'targets', 'up-1')).toEqual([
+        { id: 't1', target: '10.0.0.1:8080' },
+        { id: 't2', target: '10.0.0.2:8080' },
+      ]);
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        'http://kong:8001/upstreams/up-1/targets',
+      );
+      expect(fetchMock.mock.calls[1][0]).toBe(
+        'http://kong:8001/upstreams/up-1/targets?offset=next',
+      );
+    });
+
+    it('创建与删除都在上游路径下', async () => {
+      /** fetch 替身 */
+      const fetchMock = stubFetch({ id: 't1' });
+      /** 被测服务 */
+      const { service } = serviceOf();
+      /** 目标数据 */
+      const value = { target: '10.0.0.1:8080', weight: 100 };
+      await service.create(3, 'targets', value, 'up-1');
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        'http://kong:8001/upstreams/up-1/targets',
+      );
+      expect(fetchMock.mock.calls[0][1]?.method).toBe('POST');
+      expect(fetchMock.mock.calls[0][1]?.body).toBe(JSON.stringify(value));
+      await service.destroy(3, 'targets', 't1', 'up-1');
+      expect(fetchMock.mock.calls[1][0]).toBe(
+        'http://kong:8001/upstreams/up-1/targets/t1',
+      );
+      expect(fetchMock.mock.calls[1][1]?.method).toBe('DELETE');
+    });
+
+    it('详情与更新同样带上游路径', async () => {
+      /** fetch 替身 */
+      const fetchMock = stubFetch({ id: 't1' });
+      /** 被测服务 */
+      const { service } = serviceOf();
+      await service.show(3, 'targets', 't1', 'up-1');
+      expect(fetchMock.mock.calls[0][0]).toBe(
+        'http://kong:8001/upstreams/up-1/targets/t1',
+      );
+      await service.update(3, 'targets', 't1', { weight: 50 }, 'up-1');
+      expect(fetchMock.mock.calls[1][0]).toBe(
+        'http://kong:8001/upstreams/up-1/targets/t1',
+      );
+      expect(fetchMock.mock.calls[1][1]?.method).toBe('PATCH');
+    });
+
+    it('漏传父对象ID 时报 400，且不去请求不存在的 /targets 接口', async () => {
+      /** fetch 替身 */
+      const fetchMock = stubFetch({ data: [] });
+      /** 被测服务 */
+      const { service } = serviceOf();
+      /** 抛出的异常 */
+      const err = await service
+        .index(3, 'targets')
+        .catch((error: unknown) => error);
+      expect(err).toBeInstanceOf(BadRequestException);
+      expect(fetchMock).not.toHaveBeenCalled();
     });
   });
 });

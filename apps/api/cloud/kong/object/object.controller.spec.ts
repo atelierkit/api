@@ -21,7 +21,7 @@ const ID = '3f1b9c2e-0a41-4f6d-9f8e-1a2b3c4d5e6f';
 function controllerOf() {
   /** 对象服务替身 */
   const objectSrv = {
-    index: vi.fn(async (_kongId: number, _type: unknown) => [] as unknown[]),
+    index: vi.fn(async (..._args: unknown[]) => [] as unknown[]),
     show: vi.fn(async (..._args: unknown[]) => ({}) as unknown),
     create: vi.fn(async (..._args: unknown[]) => ({}) as unknown),
     update: vi.fn(async (..._args: unknown[]) => ({}) as unknown),
@@ -73,9 +73,9 @@ describe('KongObjectController', () => {
     /** 被测控制器与替身 */
     const { controller, objectSrv } = controllerOf();
     await controller.index({ kongId: 3, type: 'routes' });
-    expect(objectSrv.index).toHaveBeenCalledWith(3, 'routes');
+    expect(objectSrv.index).toHaveBeenCalledWith(3, 'routes', undefined);
     await controller.show({ kongId: 3, type: 'routes', id: ID });
-    expect(objectSrv.show).toHaveBeenCalledWith(3, 'routes', ID);
+    expect(objectSrv.show).toHaveBeenCalledWith(3, 'routes', ID, undefined);
   });
 
   it('创建与更新把对象数据整份交给对象服务', async () => {
@@ -84,15 +84,53 @@ describe('KongObjectController', () => {
     /** 对象数据 */
     const value = { name: '路由一', paths: ['/a'] };
     await controller.create({ kongId: 3, type: 'routes', value });
-    expect(objectSrv.create).toHaveBeenCalledWith(3, 'routes', value);
+    expect(objectSrv.create).toHaveBeenCalledWith(3, 'routes', value, undefined);
     await controller.update({ kongId: 3, type: 'routes', id: ID, value });
-    expect(objectSrv.update).toHaveBeenCalledWith(3, 'routes', ID, value);
+    expect(objectSrv.update).toHaveBeenCalledWith(
+      3,
+      'routes',
+      ID,
+      value,
+      undefined,
+    );
   });
 
   it('删除走详情同一份入参', async () => {
     /** 被测控制器与替身 */
     const { controller, objectSrv } = controllerOf();
     await controller.destroy({ kongId: 3, type: 'routes', id: ID });
-    expect(objectSrv.destroy).toHaveBeenCalledWith(3, 'routes', ID);
+    expect(objectSrv.destroy).toHaveBeenCalledWith(3, 'routes', ID, undefined);
+  });
+
+  it('嵌套类型（targets）把父对象ID 一并转发（否则服务端会 400）', async () => {
+    /** 被测控制器与替身 */
+    const { controller, objectSrv } = controllerOf();
+    /** 目标数据 */
+    const value = { target: '10.0.0.1:8080', weight: 100 };
+    await controller.index({
+      kongId: 3,
+      type: 'targets',
+      parentId: 'up-1',
+    });
+    expect(objectSrv.index).toHaveBeenCalledWith(3, 'targets', 'up-1');
+    await controller.create({
+      kongId: 3,
+      type: 'targets',
+      parentId: 'up-1',
+      value,
+    });
+    expect(objectSrv.create).toHaveBeenCalledWith(
+      3,
+      'targets',
+      value,
+      'up-1',
+    );
+    await controller.destroy({
+      kongId: 3,
+      type: 'targets',
+      parentId: 'up-1',
+      id: ID,
+    });
+    expect(objectSrv.destroy).toHaveBeenCalledWith(3, 'targets', ID, 'up-1');
   });
 });

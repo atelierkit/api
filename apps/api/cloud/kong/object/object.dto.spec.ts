@@ -60,6 +60,43 @@ describe('object.dto', () => {
         await fieldsOf(KongObjectIndexDto, { kongId: 1.5, type: 'routes' }),
       ).toEqual(['kongId']);
     });
+
+    it('targets 必须带父对象ID（它挂在 /upstreams/{parentId} 下）', async () => {
+      expect(
+        await fieldsOf(KongObjectIndexDto, { kongId: 3, type: 'targets' }),
+      ).toEqual(['parentId']);
+      expect(
+        await fieldsOf(KongObjectIndexDto, {
+          kongId: 3,
+          type: 'targets',
+          parentId: 'up-1',
+        }),
+      ).toEqual([]);
+    });
+
+    it('顶层类型不必带父对象ID', async () => {
+      expect(
+        await fieldsOf(KongObjectIndexDto, { kongId: 3, type: 'upstreams' }),
+      ).toEqual([]);
+    });
+
+    it('父对象ID 会拼进路径，同样要挡住 / 与 ..', async () => {
+      // 注：非 targets 类型只要传了 parentId 也要校验，免得成为绕过点
+      expect(
+        await fieldsOf(KongObjectIndexDto, {
+          kongId: 3,
+          type: 'targets',
+          parentId: '../../status',
+        }),
+      ).toEqual(['parentId']);
+      expect(
+        await fieldsOf(KongObjectIndexDto, {
+          kongId: 3,
+          type: 'routes',
+          parentId: 'a/b',
+        }),
+      ).toEqual(['parentId']);
+    });
   });
 
   describe('KongObjectShowDto', () => {

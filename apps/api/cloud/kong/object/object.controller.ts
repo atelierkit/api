@@ -32,40 +32,45 @@ export class KongObjectController {
   /**
    * 获取对象清单
    *
-   * @param body 站点ID与对象类型
+   * @param body 站点ID与对象类型（嵌套类型还要父对象ID）
    * @returns 对象清单
    */
   @Post('index')
   index(@Body() body: KongObjectIndexDto): Promise<KongObject[]> {
-    return this.objectSrv.index(body.kongId, body.type);
+    return this.objectSrv.index(body.kongId, body.type, body.parentId);
   }
 
   /**
    * 获取对象详情
    *
-   * @param body 站点ID、对象类型与对象ID
+   * @param body 站点ID、对象类型与对象ID（嵌套类型还要父对象ID）
    * @returns 对象详情
    */
   @Post('show')
   show(@Body() body: KongObjectShowDto): Promise<KongObject> {
-    return this.objectSrv.show(body.kongId, body.type, body.id);
+    return this.objectSrv.show(body.kongId, body.type, body.id, body.parentId);
   }
 
   /**
    * 创建对象
    *
-   * @param body 站点ID、对象类型与对象数据
+   * @param body 站点ID、对象类型与对象数据（嵌套类型还要父对象ID）
    * @returns 创建结果
    */
   @Post('create')
   create(@Body() body: KongObjectCreateDto): Promise<KongObject> {
-    return this.objectSrv.create(body.kongId, body.type, body.value);
+    return this.objectSrv.create(
+      body.kongId,
+      body.type,
+      body.value,
+      body.parentId,
+    );
   }
 
   /**
    * 更新对象
    *
-   * @param body 站点ID、对象类型、对象ID与对象数据
+   * @param body 站点ID、对象类型、对象ID与对象数据（嵌套类型还要父对象ID）
    * @returns 更新结果
    */
   @Post('update')
@@ -75,6 +80,7 @@ export class KongObjectController {
       body.type,
       body.id,
       body.value,
+      body.parentId,
     );
   }
 
@@ -83,10 +89,15 @@ export class KongObjectController {
    *
    * 注：入参与详情完全一致，复用 `KongObjectShowDto`
    *
-   * @param body 站点ID、对象类型与对象ID
+   * @param body 站点ID、对象类型与对象ID（嵌套类型还要父对象ID）
    */
   @Post('destroy')
   destroy(@Body() body: KongObjectShowDto): Promise<void> {
-    return this.objectSrv.destroy(body.kongId, body.type, body.id);
+    return this.objectSrv.destroy(
+      body.kongId,
+      body.type,
+      body.id,
+      body.parentId,
+    );
   }
 }

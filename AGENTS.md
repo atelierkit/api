@@ -89,6 +89,16 @@
      （daemon 29.x 实测该字段整个缺失，只有 `GET /networks/{id}` 才有），网络页的容器数必须由
      `/containers/json?all=1` 的 `NetworkSettings.Networks` 反推（`networkCountsOf`）；网络对象的 `Created`
      是纳秒精度 RFC3339，直接下发原始字符串、由前端按毫秒解析。
+     两条与界面直接相关的投影口径：
+     ① **容器列表带网络端点**（`containerNetworksOf` → `DockerContainerNetwork[]`，含网络名 / IPv4 / IPv6 / 网关 / MAC），
+     按网络名升序 —— `Networks` 是字典，daemon 的遍历顺序不稳定，不排序会让同一份数据刷新两次列顺序还变；
+     前端把数组拼成「所属网络」「IP 地址」两列（`networkNamesText` / `networkIpsText`）。
+     ② **网络详情的增量只有「容器端点 + 选项/标签」**：`networkDetail` = `networkRow` + `endpoints` / `options` / `labels` / `ipamDriver`。
+     ⚠️ **真机 1.56 实测两次纠正**：`GET /networks` **不带 `Containers`**（故「哪些容器接在本网络上」必须走详情），
+     但**带 `IPAM`**（子网 / 网关在列表里就有，`subnets` 因此放在 `DockerNetworkRow` 上，列表页直接出「子网 / 网关」列）。
+     别再写「列表拿不到 IPAM」——那是按 `Containers` 的结论外推出来的错误判断。
+     详情接口的端点地址是 `172.18.0.2/16` 形态，`ipTextOf` 统一剥掉掩码再下发（展示口径是「占哪个 IP」而不是网段）；
+     终端点按 IPv4 数值升序（`.10` 排在 `.2` 之后），地址为空的端点仍保留（容器还接着网络，只是地址被回收）。
   7. **API 版本先探测再拼前缀**：不带 `/v1.x` 时 daemon 按最低兼容版本（1.24）应答、新字段缺失；`DockerService` 取
      `GET /version` 的 `ApiVersion` 并按「协议 + 主机 + 端口 + 校验开关」缓存 5 分钟，配置了 `apiVersion` 则以配置为准。
   8. **启用 TLS 时保存前就校验证书**（`docker.cert.ts`）：用 `X509Certificate` / `createPrivateKey` 归一成 SPKI 比公钥指纹，

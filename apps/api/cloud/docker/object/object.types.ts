@@ -112,6 +112,28 @@ export const DOCKER_OBJECT_ACTIONS: Record<
   networks: {},
 };
 
+/**
+ * 容器在某个网络上的端点
+ *
+ * 注 1：来源是列表接口的 `NetworkSettings.Networks`（网络名 → 端点配置），
+ * 与容器详情里的同名结构一一对应，后者多一层 `/掩码`
+ * 注 2：容器已停止时地址为空串 —— 停止的容器不持有 IP，这一点要在界面上体现
+ */
+export interface DockerContainerNetwork {
+  /** 网络名，注：`Networks` 的键 */
+  name: string;
+  /** 网络ID */
+  networkId: string;
+  /** IPv4 地址 */
+  ipv4: string;
+  /** 全局 IPv6 地址 */
+  ipv6: string;
+  /** 网关 */
+  gateway: string;
+  /** MAC 地址 */
+  mac: string;
+}
+
 /** 容器列表项 */
 export interface DockerContainerRow {
   /** 短 ID（12 位） */
@@ -130,6 +152,12 @@ export interface DockerContainerRow {
   ports: string;
   /** compose 项目名，注：非 compose 起的容器为空串 */
   project: string;
+  /**
+   * 接入的网络端点，按网络名升序
+   *
+   * 注：一个容器可以同时接多个网络，故这里是数组而不是单个字符串
+   */
+  networks: DockerContainerNetwork[];
 }
 
 /** 镜像列表项 */
@@ -177,12 +205,71 @@ export interface DockerNetworkRow {
   /** 接入的容器数 */
   containers: number;
   /**
+   * 子网配置
+   *
+   * 注：`GET /networks` 实测**带 `IPAM`**（daemon 1.56 核对），故列表页能直接展示子网与网关，
+   * 不必等详情；`host` / `null` 驱动下为空数组
+   */
+  subnets: DockerNetworkSubnet[];
+  /**
    * 创建时间（ISO 字符串）
    *
    * 注：daemon 返回的是 RFC3339 纳秒精度（如 `2026-10-27T09:58:32.481086667Z`），
    * 前端按毫秒解析即可（多余的位数会被截断），不做后端格式化
    */
   created: string;
+}
+
+/** 网络的子网配置，注：对应 daemon 的 `IPAM.Config` 每一项 */
+export interface DockerNetworkSubnet {
+  /** 子网，如 `172.18.0.0/16` */
+  subnet: string;
+  /** 网关，如 `172.18.0.1`，注：`--internal` 或自定义 IPAM 时可能为空 */
+  gateway: string;
+  /** 可分配地址范围（`--ip-range`），未限定时为空串 */
+  ipRange: string;
+}
+
+/** 网络上的容器端点，注：地址已去掉 `/掩码`，直接可展示 */
+export interface DockerNetworkEndpoint {
+  /** 容器ID（完整） */
+  id: string;
+  /** 容器名 */
+  name: string;
+  /** IPv4 地址 */
+  ipv4: string;
+  /** IPv6 地址 */
+  ipv6: string;
+  /** MAC 地址 */
+  mac: string;
+}
+
+/** 键值对，注：网络的驱动选项与标签都是自由字典，转成数组便于前端渲染 */
+export interface DockerKeyValue {
+  /** 键 */
+  key: string;
+  /** 值 */
+  value: string;
+}
+
+/**
+ * 网络详情
+ *
+ * 注 1：列表接口不返回 `Containers` 明细（daemon 29.x 实测），只有 `/networks/{id}` 才有，
+ * 故「某网络接了哪些容器、各占哪个 IP」只能走详情接口
+ * 注 2：`containers` 计数在详情里由端点数量得出，与列表的口径保持一致
+ */
+export interface DockerNetworkDetail extends DockerNetworkRow {
+  /** IPAM 驱动，如 `default` */
+  ipamDriver: string;
+  /** 子网配置，注：`host` / `null` 驱动下为空数组 */
+  subnets: DockerNetworkSubnet[];
+  /** 接入的容器端点，按 IPv4 升序 */
+  endpoints: DockerNetworkEndpoint[];
+  /** 驱动选项 */
+  options: DockerKeyValue[];
+  /** 标签 */
+  labels: DockerKeyValue[];
 }
 
 /** 容器详情 */

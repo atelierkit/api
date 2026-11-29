@@ -6,6 +6,7 @@ import type { DockerService } from '../docker.service.js';
 import { dockerRequest } from '../docker.request.js';
 import {
   DockerObjectService,
+  ipTextOf,
   networkCountsOf,
   portsTextOf,
   shortIdOf,
@@ -78,6 +79,15 @@ describe('portsTextOf', () => {
   });
 });
 
+describe('ipTextOf', () => {
+  it('剥掉掩码（详情接口的端点地址带 /16、/64）', () => {
+    expect(ipTextOf('172.18.0.2/16')).toBe('172.18.0.2');
+    expect(ipTextOf('fd00::2/64')).toBe('fd00::2');
+    expect(ipTextOf('')).toBe('');
+    expect(ipTextOf(undefined)).toBe('');
+  });
+});
+
 describe('waitSecondsOf', () => {
   it('缺省 10 秒，负数归 0，超上限归 600，小数向下取整', () => {
     expect(waitSecondsOf(undefined)).toBe(10);
@@ -110,7 +120,7 @@ describe('networkCountsOf', () => {
 });
 
 describe('DockerObjectService.index', () => {
-  it('容器清单做投影：短 ID、去前导斜杠、端口文本、compose 项目', async () => {
+  it('容器清单做投影：短 ID、去前导斜杠、端口文本、compose 项目、网络与 IP', async () => {
     requestMock.mockResolvedValue([
       {
         Id: 'a1b2c3d4e5f6a7b8',
@@ -121,6 +131,18 @@ describe('DockerObjectService.index', () => {
         Created: 1700000000,
         Ports: [{ PrivatePort: 80, PublicPort: 8080, Type: 'tcp' }],
         Labels: { 'com.docker.compose.project': 'blog', other: 'x' },
+        NetworkSettings: {
+          Networks: {
+            'main-net': {
+              NetworkID: 'bbbbccccddddeeee',
+              IPAddress: '172.18.0.2',
+              GlobalIPv6Address: 'fd00::2',
+              Gateway: '172.18.0.1',
+              MacAddress: '02:42:ac:12:00:02',
+            },
+            bridge: { NetworkID: 'ccccddddeeeeffff', IPAddress: '172.17.0.3' },
+          },
+        },
       },
     ]);
     /** 清单 */
@@ -135,6 +157,25 @@ describe('DockerObjectService.index', () => {
         created: 1700000000,
         ports: '8080→80/tcp',
         project: 'blog',
+        // 注：字典顺序不稳定，投影后按网络名升序
+        networks: [
+          {
+            name: 'bridge',
+            networkId: 'ccccddddeeeeffff',
+            ipv4: '172.17.0.3',
+            ipv6: '',
+            gateway: '',
+            mac: '',
+          },
+          {
+            name: 'main-net',
+            networkId: 'bbbbccccddddeeee',
+            ipv4: '172.18.0.2',
+            ipv6: 'fd00::2',
+            gateway: '172.18.0.1',
+            mac: '02:42:ac:12:00:02',
+          },
+        ],
       },
     ]);
     expect(requestMock.mock.calls[0][1]).toBe('/containers/json?all=1');
@@ -214,6 +255,11 @@ describe('DockerObjectService.index', () => {
             Internal: false,
             Attachable: false,
             Created: '2026-10-27T09:58:32.481086667Z',
+            // 注：列表接口实测带 IPAM（1.56），子网与网关可以直接进列表
+            IPAM: {
+              Driver: 'default',
+              Config: [{ Subnet: '172.18.0.0/16', Gateway: '172.18.0.1' }],
+            },
           },
           {
             Id: 'ccccddddeeeeffff0000',
@@ -239,6 +285,7 @@ describe('DockerObjectService.index', () => {
         internal: false,
         attachable: false,
         containers: 3,
+        subnets: [{ subnet: '172.18.0.0/16', gateway: '172.18.0.1', ipRange: '' }],
         created: '2026-10-27T09:58:32.481086667Z',
       },
       {
@@ -249,6 +296,7 @@ describe('DockerObjectService.index', () => {
         internal: false,
         attachable: false,
         containers: 1,
+        subnets: [],
         created: '2026-11-01T23:56:09.07180904Z',
       },
     ]);
@@ -284,6 +332,7 @@ describe('DockerObjectService.index', () => {
         internal: false,
         attachable: false,
         containers: 2,
+        subnets: [],
         created: '',
       },
     ]);
@@ -363,6 +412,89 @@ describe('DockerObjectService.show', () => {
     requestMock.mockResolvedValue({ Id: 'abc', Name: 'bridge' });
     await serviceOf().show(1, 'networks', 'abc');
     expect(requestMock.mock.calls[1][1]).toBe('/networks/abc');
+  });
+
+  it('网络详情带子网、网关、容器端点与驱动选项（列表接口不给这些）', async () => {
+    requestMock.mockResolvedValue({
+      Id: 'bbbbccccddddeeeeeffff0000111122',
+      Name: 'main-net',
+      Driver: 'bridge',
+      Scope: 'local',
+      Internal: false,
+      Attachable: true,
+      Created: '2026-10-27T09:58:32.481086667Z',
+      IPAM: {
+        Driver: 'default',
+        Config: [{ Subnet: '172.18.0.0/16', Gateway: '172.18.0.1' }],
+      },
+      Options: { 'com.docker.network.bridge.name': 'docker1' },
+      Labels: { env: 'prod' },
+      Containers: {
+        // 注：字典键是完整容器ID；顺序刻意打乱，验证按 IP 升序
+        c10: {
+          Name: 'api',
+          IPv4Address: '172.18.0.10/16',
+          IPv6Address: 'fd00::a/64',
+          MacAddress: '02:42:ac:12:00:0a',
+        },
+        c02: { Name: 'web', IPv4Address: '172.18.0.2/16' },
+        c90: { Name: 'old', IPv4Address: '' },
+      },
+    });
+    /** 详情 */
+    const detail = await serviceOf().show(1, 'networks', 'bbbbccccdddd');
+    expect(detail).toEqual({
+      id: 'bbbbccccdddd',
+      name: 'main-net',
+      driver: 'bridge',
+      scope: 'local',
+      internal: false,
+      attachable: true,
+      containers: 3,
+      created: '2026-10-27T09:58:32.481086667Z',
+      ipamDriver: 'default',
+      subnets: [{ subnet: '172.18.0.0/16', gateway: '172.18.0.1', ipRange: '' }],
+      endpoints: [
+        {
+          id: 'c02',
+          name: 'web',
+          ipv4: '172.18.0.2',
+          ipv6: '',
+          mac: '',
+        },
+        {
+          id: 'c10',
+          name: 'api',
+          ipv4: '172.18.0.10',
+          ipv6: 'fd00::a',
+          mac: '02:42:ac:12:00:0a',
+        },
+        // 注：地址被回收的端点排在最后，仍然要出现（容器还接着这个网络）
+        { id: 'c90', name: 'old', ipv4: '', ipv6: '', mac: '' },
+      ],
+      options: [{ key: 'com.docker.network.bridge.name', value: 'docker1' }],
+      labels: [{ key: 'env', value: 'prod' }],
+    });
+  });
+
+  it('host / null 驱动的网络没有子网，详情给空数组而不是 null', async () => {
+    requestMock.mockResolvedValue({
+      Id: 'abcdefabcdef',
+      Name: 'host',
+      Driver: 'host',
+      IPAM: { Driver: 'default', Config: null },
+      Containers: null,
+    });
+    /** 详情 */
+    const detail = await serviceOf().show(1, 'networks', 'abcdefabcdef');
+    expect(detail).toMatchObject({
+      name: 'host',
+      subnets: [],
+      endpoints: [],
+      options: [],
+      labels: [],
+      containers: 0,
+    });
   });
 });
 

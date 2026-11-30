@@ -150,7 +150,8 @@ describe('UserService 管理端建号与改资料', () => {
         username: 'dev_01',
         password: 'abc12345',
         name: ' 开发 ',
-        avatar: ' /avatar.png ',
+        // 注：头像只接受上传接口产出的存储 key，外链与站内地址一律拒绝
+        avatar: ' avatar/new.webp ',
         roles: ['dev'],
         status: false,
       });
@@ -160,9 +161,22 @@ describe('UserService 管理端建号与改资料', () => {
         unknown
       >;
       expect(value.name).toBe('开发');
-      expect(value.avatar).toBe('/avatar.png');
+      expect(value.avatar).toBe('avatar/new.webp');
       expect(value.roles).toEqual(['dev']);
       expect(value.status).toBe(false);
+    });
+
+    it('建号时提交外链头像直接拒绝', async () => {
+      /** 被测服务与替身 */
+      const { service, repository } = serviceOf();
+      await expect(
+        service.create({
+          username: 'dev_01',
+          password: 'abc12345',
+          avatar: 'https://example.com/a.png',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(repository.insert).not.toHaveBeenCalled();
     });
 
     it('用户名不合规时直接拒绝，不查库', async () => {
@@ -226,7 +240,12 @@ describe('UserService 管理端建号与改资料', () => {
       repository.findOne.mockResolvedValue({ ...EXIST });
       repository.existsBy.mockResolvedValue(true);
       expect(
-        await service.update(5, { name: ' 开发 ', avatar: ' /a.png ' }, 7, 9),
+        await service.update(
+          5,
+          { name: ' 开发 ', avatar: ' avatar/a.webp ' },
+          7,
+          9,
+        ),
       ).toBe(5);
       /** 更新数据 */
       const value = repository.update.mock.calls[0][1] as Record<
@@ -234,7 +253,7 @@ describe('UserService 管理端建号与改资料', () => {
         unknown
       >;
       expect(value.name).toBe('开发');
-      expect(value.avatar).toBe('/a.png');
+      expect(value.avatar).toBe('avatar/a.webp');
       expect('email' in value).toBe(false);
       expect('status' in value).toBe(false);
       expect('roles' in value).toBe(false);

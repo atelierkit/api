@@ -1007,7 +1007,7 @@ describe('UserService', () => {
       expect(storage.remove).not.toHaveBeenCalled();
     });
 
-    it('提交下发地址（/static/...）时落库仍是 key', async () => {
+    it('提交下发地址（/static/...）时直接拒绝', async () => {
       /** 被测服务与替身 */
       const { service, repository } = serviceOf();
       repository.findOne
@@ -1015,17 +1015,34 @@ describe('UserService', () => {
         .mockResolvedValueOnce({ avatar: 'avatar/old.webp' });
       repository.existsBy.mockResolvedValueOnce(true);
 
-      await service.update(
-        5,
-        { name: '开发', avatar: '/static/avatar/new.webp' },
-        7,
-        9,
-      );
+      // 头像唯一写入口是上传接口；下发地址、外链一律拒绝，
+      // 否则库里会混进对象存储的签名地址（一小时后失效）
+      await expect(
+        service.update(
+          5,
+          { name: '开发', avatar: '/static/avatar/new.webp' },
+          7,
+          9,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(repository.update).not.toHaveBeenCalled();
+    });
 
-      /** 落库数据 */
-      const value = repository.update.mock.calls[0][1] as { avatar: string };
-      // 管理端编辑弹窗回填的就是这个地址，反解回 key 才能保证「库里只存 key」
-      expect(value.avatar).toBe('avatar/new.webp');
+    it('提交外链时直接拒绝', async () => {
+      /** 被测服务与替身 */
+      const { service, repository } = serviceOf();
+      repository.findOne.mockResolvedValueOnce({ id: 5, email: null });
+      repository.existsBy.mockResolvedValueOnce(true);
+
+      await expect(
+        service.update(
+          5,
+          { name: '开发', avatar: 'https://example.com/a.png' },
+          7,
+          9,
+        ),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(repository.update).not.toHaveBeenCalled();
     });
   });
 });

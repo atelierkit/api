@@ -110,3 +110,41 @@ describe('AvatarService.upload', () => {
     await expect(readdir(join(root, 'avatar'))).resolves.toHaveLength(0);
   });
 });
+
+describe('AvatarService.uploadFor', () => {
+  it('管理员为他人上传：落库目标用户是目标，操作者是管理员', async () => {
+    const userSrv = userStub();
+    const service = new AvatarService(userSrv as unknown as UserService);
+
+    const result = await service.uploadFor(1, 7, uploadOf(pngBuffer()), 88);
+
+    expect(result.avatar).toMatch(/^\/static\/avatar\/[0-9a-f-]{36}\.png$/);
+    const key = userSrv.update.mock.calls[0]?.[1] as { avatar: string };
+    // 注：第 3 个参数是操作者 —— 审计要能回答「谁给谁换的头像」
+    expect(userSrv.update).toHaveBeenCalledWith(7, key, 1, 88);
+    await expect(readdir(join(root, 'avatar'))).resolves.toHaveLength(1);
+  });
+
+  it('目标用户不存在（落库抛错）时同样清理刚写入的文件', async () => {
+    const userSrv = {
+      update: vi.fn(async () => Promise.reject(new Error('not found'))),
+    };
+    const service = new AvatarService(userSrv as unknown as UserService);
+
+    await expect(
+      service.uploadFor(1, 999, uploadOf(pngBuffer()), 88),
+    ).rejects.toThrow('not found');
+    await expect(readdir(join(root, 'avatar'))).resolves.toHaveLength(0);
+  });
+
+  it('校验规则与本人上传一致（拒收非图片）', async () => {
+    const userSrv = userStub();
+    const service = new AvatarService(userSrv as unknown as UserService);
+    const svg = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+
+    await expect(
+      service.uploadFor(1, 7, uploadOf(svg), 88),
+    ).rejects.toBeInstanceOf(BadRequestException);
+    expect(userSrv.update).not.toHaveBeenCalled();
+  });
+});

@@ -24,7 +24,9 @@ import { OperateService } from '../operate/operate.service.js';
 import { QueueService } from '../queue/queue.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { fileStorage } from '../storage/local.storage.js';
-import { toPublicUrl, toStorageKey } from '../storage/storage.util.js';
+import { AVATAR_KEY_PREFIX } from '../storage/storage.constant.js';
+import { isSafeKey, toStorageKey } from '../storage/storage.util.js';
+import { storageUrl } from '../storage/url.js';
 import {
   TOKEN_DEVICE_MAX,
   TOKEN_VALIDS,
@@ -122,9 +124,12 @@ export class UserService extends CommonService<UserEntity, UserLogEntity> {
     });
     // 库里存的是存储 key，下发前统一转成可加载地址（外链原样返回）；
     // 注：就地赋值而不是 `{...row}` —— 展开会丢掉实体的原型方法（`userLoad`），类型上直接不兼容
-    for (const row of rows) {
-      row.avatar = toPublicUrl(row.avatar);
-    }
+    // 注：并发转换 —— 对象存储驱动下每行都要现签一次地址，串行会让列表随行数线性变慢
+    await Promise.all(
+      rows.map(async (row) => {
+        row.avatar = await storageUrl(row.avatar);
+      }),
+    );
     return rows;
   }
 
@@ -176,7 +181,8 @@ export class UserService extends CommonService<UserEntity, UserLogEntity> {
         passwordAt: Date.now(),
         email,
         name: (value.name ?? '').trim() || username,
-        avatar: (value.avatar ?? '').trim(),
+        // 头像只能来自上传接口，新建时不接受外部地址（前端建号后再单独上传）
+        avatar: this.toAvatarKey(value.avatar ?? ''),
         roles: value.roles ?? [],
         status: value.status ?? true,
       },
@@ -220,20 +226,19 @@ export class UserService extends CommonService<UserEntity, UserLogEntity> {
         throw new ConflictException(`邮箱${email}已被使用！`);
       }
     }
-    /** 被替换掉的旧头像 key，注：只有提交了 avatar 才需要清理，外链解析不出 key 时为 null */
+    /** 被替换掉的旧头像 key，注：只有提交了 avatar 才需要清理 */
     const staleKey =
       value.avatar === undefined ? null : await this.avatarKeyOf(id);
     /**
      * 待落盘的头像值
      *
-     * 注：管理端编辑弹窗回填的是 `/static/avatar/x.webp`（下发时已转成地址），
-     * 这里反解回 key 再入库 —— 库里只放 key，换存储实现或换域名时数据不用迁移；
-     * 外链（别人图床）与空串原样保留
+     * 注：只接受上传接口产出的存储 key。头像的唯一写入口是 `POST user/avatar`，
+     * 这里若放行任意 URL，库里会混进对象存储的预签名地址（一小时后失效）或外部图床，
+     * 读侧既无法判断该不该删除旧文件，也无法在换驱动时保证可访问。
+     * 空串表示清空头像。
      */
     const avatar =
-      value.avatar === undefined
-        ? undefined
-        : (toStorageKey(value.avatar) ?? value.avatar.trim());
+      value.avatar === undefined ? undefined : this.toAvatarKey(value.avatar);
     /** 更新结果 */
     const result = await super.update(
       id,
@@ -252,6 +257,28 @@ export class UserService extends CommonService<UserEntity, UserLogEntity> {
       await fileStorage().remove(staleKey);
     }
     return result;
+  }
+
+  /**
+   * 校验并归一化待落盘的头像值
+   *
+   * 注：合法值只有两种 —— 上传接口产出的 `avatar/` 前缀存储 key，或空串（清空）。
+   * 外部图床地址与对象存储的预签名地址一律拒绝，避免库里出现「一小时后失效」的值。
+   *
+   * @param value 提交的头像值
+   * @returns 存储 key，空串表示清空
+   * @throws BadRequestException 值不是本服务上传的存储 key
+   */
+  private toAvatarKey(value: string): string {
+    /** 归一化后的值 */
+    const raw = value.trim();
+    if (raw === '') {
+      return '';
+    }
+    if (!raw.startsWith(AVATAR_KEY_PREFIX) || !isSafeKey(raw)) {
+      throw new BadRequestException('头像只能通过上传接口设置！');
+    }
+    return raw;
   }
 
   /**
@@ -350,7 +377,7 @@ export class UserService extends CommonService<UserEntity, UserLogEntity> {
     const hasAvatar = type === 'startup' || type === 'all';
     if (hasAvatar) {
       // 就地赋值，保留实体原型方法（展开会让 `userLoad` 之类的实例方法丢失）
-      user.avatar = toPublicUrl(user.avatar);
+      user.avatar = await storageUrl(user.avatar);
     }
     return user;
   }
@@ -1090,7 +1117,8 @@ export class UserService extends CommonService<UserEntity, UserLogEntity> {
       passwordAt: at,
       email,
       name: (value.name ?? '').trim() || username,
-      avatar: (value.avatar ?? '').trim(),
+      // 头像只能来自上传接口，注册时一律留空（登录后再上传）
+      avatar: '',
       roles: [],
       status: true,
       create: { userId: 0, at } as CreateEntity,

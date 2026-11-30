@@ -142,7 +142,8 @@ export class SetupService {
         passwordAt: at,
         email,
         name: (value.name ?? '').trim() || username,
-        avatar: (value.avatar ?? '').trim(),
+        // 头像只能来自上传接口，初始化时一律留空（进系统后再上传）
+        avatar: '',
         roles: ['admin'],
         status: true,
         create: { userId: 0, at },

@@ -15,10 +15,16 @@ import {
 import { AdminModule } from './admin/admin.module.js';
 import { AliyunModule } from './aliyun/aliyun.module.js';
 import { AuthModule } from './auth/auth.module.js';
+import { CaptureModule } from './capture/capture.module.js';
 import { CloudModule } from './cloud/cloud.module.js';
 import { DataModule } from './data/data.module.js';
+import { KnowledgeModule } from './knowledge/knowledge.module.js';
+import { ReviewModule } from './review/review.module.js';
+import { StatsModule } from './stats/stats.module.js';
+import { StudentModule } from './student/student.module.js';
 import { TencentModule } from './tencent/tencent.module.js';
 import { VALIDATION_PIPE_OPTIONS } from './validation.options.js';
+import { WrongQuestionModule } from './wrong-question/wrong-question.module.js';
 
 /** 主模块 */
 @Module({
@@ -87,6 +93,13 @@ import { VALIDATION_PIPE_OPTIONS } from './validation.options.js';
     AliyunModule,
     AdminModule,
     DataModule,
+    // 教辅业务模块（错题 / 知识点 / 复习 / 统计），与运维模块同进程
+    StudentModule,
+    CaptureModule,
+    WrongQuestionModule,
+    KnowledgeModule,
+    ReviewModule,
+    StatsModule,
   ],
   providers: [
     // 注：全局守卫按注册顺序执行，初始化守卫必须排在令牌守卫之前

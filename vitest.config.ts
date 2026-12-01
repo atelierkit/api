@@ -19,6 +19,11 @@ export default defineConfig({
         'apps/api/**/*.spec.ts',
         // e2e 用例本身不是被测代码，而且它需要真实 PG + Redis
         'apps/api/test/**',
+        // 测试脚手架（fixture）不是生产代码：它们给用例造数据，自身没有分支逻辑可测。
+        'apps/api/**/*.fixture.ts',
+        // 迁移是纯声明式 DDL（一条语句一次 queryRunner.query），没有分支可测；
+        // 它的正确性由「空库 run 后 schema diff = 0」验证，不是由行覆盖率验证。
+        'apps/api/database/migrations/**',
       ],
       reporter: ['text', 'json-summary', 'html', 'lcov'],
       // 门槛设在实际值下方约 2-3 个百分点：既防回退，又不会因为一处小改动就红。

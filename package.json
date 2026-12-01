@@ -27,6 +27,11 @@
     "test:debug": "vitest --inspect-brk --no-file-parallelism",
     "test:e2e": "vitest run --config ./vitest.config.e2e.ts",
     "reset:setup": "node scripts/reset-setup.mjs",
+    "migration:run": "yarn build && node --env-file-if-exists=.env ./node_modules/typeorm/cli.js migration:run -d dist/apps/api/database/data-source.js",
+    "migration:revert": "yarn build && node --env-file-if-exists=.env ./node_modules/typeorm/cli.js migration:revert -d dist/apps/api/database/data-source.js",
+    "migration:show": "yarn build && node --env-file-if-exists=.env ./node_modules/typeorm/cli.js migration:show -d dist/apps/api/database/data-source.js",
+    "migration:generate": "yarn build && node --env-file-if-exists=.env ./node_modules/typeorm/cli.js migration:generate -d dist/apps/api/database/data-source.js",
+    "migration:run:dist": "node ./node_modules/typeorm/cli.js migration:run -d dist/apps/api/database/data-source.js",
     "docker:build:api": "docker build -f apps/api/Dockerfile -t atelierkit/api ."
   },
   "dependencies": {

@@ -95,13 +95,16 @@ export class RedisService extends Redis implements OnApplicationBootstrap {
       code = random(length);
       exists = await this.exists(`${prefix}:${code}`);
     } while (exists);
+    // 注：只取一次当前时间 —— 连取三次 Date.now() 会让 `expired - createAt` 偶尔差 1ms
+    // （2026-11-27 实测在 CI 与本地各命中过一次），而这两个时间戳本就该是同一时刻
+    const now = Date.now();
     const result: Code = {
       ...cache,
       code,
       // 有效期为 0 时表示长期有效，过期时间同步记为 0
-      expired: valid ? Date.now() + valid * 60000 : 0,
-      createAt: Date.now(),
-      updateAt: Date.now(),
+      expired: valid ? now + valid * 60000 : 0,
+      createAt: now,
+      updateAt: now,
     };
     // 缓存随机码
     await this.hmset(`${prefix}:${code}`, result);

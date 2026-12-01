@@ -21,10 +21,17 @@ function serviceOf() {
     addTask: vi.fn((_task: () => Promise<unknown>) => undefined),
   };
   /** 角色存储器替身 */
+  const roleQuery = {
+    insert: vi.fn(() => roleQuery),
+    values: vi.fn(() => roleQuery),
+    orIgnore: vi.fn(() => roleQuery),
+    execute: vi.fn(async () => ({})),
+  };
   const repository = {
     existsBy: vi.fn(async (_where: unknown) => false),
     insert: vi.fn(async (_value: unknown) => ({ identifiers: [1] })),
     save: vi.fn(async (_values: unknown) => []),
+    createQueryBuilder: vi.fn(() => roleQuery),
     metadata: { tableName: 'roles', columns: [] as unknown[] },
   };
   /** 角色日志存储器替身 */
@@ -40,7 +47,7 @@ function serviceOf() {
     repository as unknown as Repository<RoleEntity>,
     logRepository as unknown as Repository<RoleLogEntity>,
   );
-  return { service, operateSrv, queueSrv, repository };
+  return { service, operateSrv, queueSrv, repository, roleQuery };
 }
 
 describe('RoleService', () => {
@@ -49,31 +56,34 @@ describe('RoleService', () => {
   });
 
   describe('onApplicationBootstrap', () => {
-    it('管理员角色已存在时不重复创建', async () => {
-      vi.spyOn(Logger.prototype, 'debug').mockImplementation(() => undefined);
-      /** 被测服务与替身 */
-      const { service, repository } = serviceOf();
-      repository.existsBy.mockResolvedValue(true);
-      await service.onApplicationBootstrap();
-      expect(repository.existsBy).toHaveBeenCalledWith({ id: 'admin' });
-      expect(repository.insert).not.toHaveBeenCalled();
-    });
-
-    it('缺少管理员角色时自动补建（否则没人能进管理后台）', async () => {
+    it('启动时一次性补齐三个内置角色（缺任何一个都会让对应身份无人可用）', async () => {
       vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
       /** 被测服务与替身 */
-      const { service, repository, operateSrv } = serviceOf();
+      const { service, roleQuery } = serviceOf();
+
       await service.onApplicationBootstrap();
-      /** 插入数据 */
-      const value = repository.insert.mock.calls[0][0] as Record<
-        string,
-        unknown
-      >;
-      expect(value.id).toBe('admin');
-      expect(value.name).toBe('管理员');
-      expect(value.status).toBe(true);
-      expect(value.sort).toBe(1);
-      expect(operateSrv.create).toHaveBeenCalledWith('role', 'create', 0);
+
+      /** 写入的角色行 */
+      const rows = roleQuery.values.mock.calls[0][0] as {
+        id: string;
+        name: string;
+        status: boolean;
+      }[];
+      expect(rows.map((row) => row.id)).toEqual(['admin', 'parent', 'student']);
+      expect(rows[0].name).toBe('管理员');
+      expect(rows[0].status).toBe(true);
+    });
+
+    it('用 orIgnore 写入，重复启动不会覆盖管理员改过的名称与说明', async () => {
+      vi.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+      /** 被测服务与替身 */
+      const { service, roleQuery } = serviceOf();
+
+      await service.onApplicationBootstrap();
+
+      // 注：这是"角色字典可自愈且不伤害人工编辑"的实现机制，用 upsert 就会覆盖
+      expect(roleQuery.orIgnore).toHaveBeenCalledTimes(1);
+      expect(roleQuery.execute).toHaveBeenCalledTimes(1);
     });
 
     it('初始化失败只记日志，不影响服务启动', async () => {
@@ -82,8 +92,9 @@ describe('RoleService', () => {
         .spyOn(Logger.prototype, 'error')
         .mockImplementation(() => undefined);
       /** 被测服务与替身 */
-      const { service, repository } = serviceOf();
-      repository.existsBy.mockRejectedValue(new Error('数据库不可用'));
+      const { service, roleQuery } = serviceOf();
+      roleQuery.execute.mockRejectedValue(new Error('数据库不可用'));
+
       await expect(service.onApplicationBootstrap()).resolves.toBeUndefined();
       expect(log).toHaveBeenCalled();
     });

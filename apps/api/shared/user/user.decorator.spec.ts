@@ -4,7 +4,7 @@ import { ExecutionContext } from '@nestjs/common';
 import { ROUTE_ARGS_METADATA } from '@nestjs/common/constants';
 import { describe, expect, it } from 'vitest';
 // 内部依赖
-import { UserId } from './user.decorator.js';
+import { UserId, UserRoles } from './user.decorator.js';
 
 /** 参数装饰器注册的取值工厂 */
 type ParamFactory = (data: unknown, ctx: ExecutionContext) => unknown;
@@ -64,5 +64,26 @@ describe('UserId', () => {
   it('未登录时返回 0，而不是 NaN 或 undefined', () => {
     expect(factoryOf(UserId())(undefined, contextOf({}))).toBe(0);
     expect(factoryOf(UserId())(undefined, contextOf({ user: {} }))).toBe(0);
+  });
+});
+
+describe('UserRoles', () => {
+  it('取令牌守卫挂上的角色列表', () => {
+    expect(
+      factoryOf(UserRoles())(
+        undefined,
+        contextOf({ user: { id: 7, roles: ['admin', 'parent'] } }),
+      ),
+    ).toEqual(['admin', 'parent']);
+  });
+
+  it('未登录或角色缺失时返回空数组', () => {
+    expect(factoryOf(UserRoles())(undefined, contextOf({}))).toEqual([]);
+    expect(
+      factoryOf(UserRoles())(undefined, contextOf({ user: { id: 7 } })),
+    ).toEqual([]);
+    expect(
+      factoryOf(UserRoles())(undefined, contextOf({ user: { roles: 'admin' } })),
+    ).toEqual([]);
   });
 });

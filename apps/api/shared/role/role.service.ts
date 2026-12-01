@@ -6,19 +6,9 @@ import { Repository } from 'typeorm';
 import { OperateService } from '../operate/operate.service.js';
 import { OptionService } from '../option/option.service.js';
 import { QueueService } from '../queue/queue.service.js';
+import { BUILTIN_ROLES } from './role.constant.js';
 import { RoleEntity, RoleLogEntity } from './role.entity.js';
-
-/** 默认管理员角色信息，注：该角色缺失时，系统将没有任何角色可通过管理员接口鉴权 */
-const ADMIN_ROLE: Pick<
-  RoleEntity,
-  'id' | 'name' | 'description' | 'sort' | 'status'
-> = {
-  id: 'admin',
-  name: '管理员',
-  description: '超级管理员，默认拥有所有权限',
-  sort: 1,
-  status: true,
-};
+import { seedRoles } from './role.seed.js';
 
 /** 角色服务 */
 @Injectable()
@@ -51,34 +41,29 @@ export class RoleService
   }
 
   /**
-   * 应用启动时初始化默认角色
+   * 应用启动时补齐内置角色
    *
-   * 注：管理员接口均以 admin 角色鉴权，数据库中缺少该角色时无人可以进入管理后台，
-   * 因此启动时补建；初始化失败不影响服务启动，仅记录日志
+   * 注：管理员接口均以 admin 角色鉴权，缺少该角色时无人能进管理后台；
+   * 而 `parent` / `student` 缺失会让「家长 / 学生」变成无人可用的空角色。
+   * 三个角色在这里一次性补齐（`orIgnore`，不覆盖管理员改过的名称与说明），
+   * 失败不影响服务启动，仅记录日志。
    */
   async onApplicationBootstrap() {
-    await this.initAdmin();
+    await this.initRoles();
   }
 
   /**
-   * 初始化默认管理员角色
+   * 补齐内置角色
    */
-  private async initAdmin() {
+  private async initRoles() {
     try {
-      /** 管理员角色存在标记 */
-      const exist = await this.roleRepository.existsBy({ id: ADMIN_ROLE.id });
-      // 角色已存在，无需处理
-      if (exist) {
-        return;
-      }
-      await this.create({ ...ADMIN_ROLE }, 0, 0);
+      await seedRoles(this.roleRepository, Date.now());
       this.logger.log(
-        `数据库中缺少默认管理员角色，已自动创建：${ADMIN_ROLE.id}`,
+        `内置角色已就绪：${BUILTIN_ROLES.map((role) => role.id).join(' / ')}`,
       );
     } catch (error) {
       this.logger.error(
-        `默认管理员角色${ADMIN_ROLE.id}初始化失败（不影响服务启动）：` +
-          `${(error as Error).message}`,
+        `内置角色初始化失败（不影响服务启动）：${(error as Error).message}`,
       );
     }
   }

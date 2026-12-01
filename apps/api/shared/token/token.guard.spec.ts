@@ -10,6 +10,7 @@ import { Reflector } from '@nestjs/core';
 import { Request, Response } from 'express';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 // 内部依赖
+import { API_KEY_ONLY } from '../api-key/api-key.constant.js';
 import { QueueService } from '../queue/queue.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { ReqService } from '../req/req.service.js';
@@ -22,13 +23,17 @@ import { TokenService } from './token.service.js';
  *
  * @param path 请求路径
  * @param token 请求头中的令牌
+ * @param apiKey 请求头中的 API Key，注：只有标注 `@ApiKeyOnly()` 的路由才该认它
  * @returns 请求替身
  */
-function requestOf(path: string, token?: string) {
+function requestOf(path: string, token?: string, apiKey?: string) {
   return {
     path,
     url: path,
-    headers: token ? { token } : {},
+    headers: {
+      ...(token ? { token } : {}),
+      ...(apiKey ? { 'x-api-key': apiKey } : {}),
+    },
     ip: '1.2.3.4',
     socket: { address: () => ({ address: '10.0.0.9' }) },
   } as unknown as Request;
@@ -84,12 +89,16 @@ function contextOf(req: unknown, res: unknown): ExecutionContext {
  * @returns 被测守卫与全部替身
  */
 function serviceOf(
-  options: { roles?: string[]; token?: Record<string, string> } = {},
+  options: {
+    roles?: string[];
+    token?: Record<string, string>;
+    apiKeyOnly?: boolean;
+  } = {},
 ) {
-  /** 反射器替身 */
+  /** 反射器替身，注：按元数据键分派 —— 角色声明与「仅 Key 通道」标记各读各的 */
   const reflector = {
-    getAllAndOverride: vi.fn(
-      (_key: string, _targets: unknown[]) => options.roles,
+    getAllAndOverride: vi.fn((key: string, _targets: unknown[]) =>
+      key === API_KEY_ONLY ? options.apiKeyOnly : options.roles,
     ),
   };
   /** 缓存服务替身 */
@@ -169,6 +178,28 @@ describe('TokenGuard', () => {
       ),
     ).toBe(true);
     expect(tokenSrv.show).not.toHaveBeenCalled();
+  });
+
+  it('标注 @ApiKeyOnly 的路由直接放行，不查令牌', async () => {
+    /** 被测守卫与替身 */
+    const { guard, tokenSrv } = serviceOf({ apiKeyOnly: true });
+    // 注：学生端没有 JWT，放行只认显式标记；Key 的校验由路由上的 ApiKeyGuard 负责
+    expect(
+      await guard.canActivate(
+        contextOf(requestOf('/capture/ping'), responseOf()),
+      ),
+    ).toBe(true);
+    expect(tokenSrv.show).not.toHaveBeenCalled();
+  });
+
+  it('未标注的路由带假 X-Api-Key 也照常要求令牌（不能成为绕过登录的后门）', async () => {
+    /** 被测守卫与替身 */
+    const { guard } = serviceOf({ token: {} });
+    await expect(
+      guard.canActivate(
+        contextOf(requestOf('/student', undefined, 'wqk_fake'), responseOf()),
+      ),
+    ).rejects.toBeInstanceOf(UnauthorizedException);
   });
 
   it('WS 消息处理器直接放行，不分配请求ID也不查令牌', async () => {

@@ -75,7 +75,6 @@ function managerStub(rows: unknown) {
     insert,
   };
 }
-
 /**
  * 组装被测服务
  *
@@ -106,7 +105,14 @@ function serviceOf(options: { rows?: unknown } = {}) {
     redis as unknown as RedisService,
     userSrv as unknown as UserService,
   );
-  return { service, redis, settingRepository, userSrv, dataSource, insert };
+  return {
+    service,
+    redis,
+    settingRepository,
+    userSrv,
+    dataSource,
+    insert,
+  };
 }
 
 /** 合法的初始化入参 */

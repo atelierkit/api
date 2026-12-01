@@ -17,6 +17,8 @@ declare module 'express' {
     user?: unknown;
     /** 请求日志ID */
     reqId?: number;
+    /** API Key 通道的授权范围，注：由 ApiKeyGuard 写入，浏览器通道没有这个字段 */
+    apiScopes?: string[];
   }
 }
 

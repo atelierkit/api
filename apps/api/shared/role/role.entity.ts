@@ -1,7 +1,11 @@
 // 外部依赖
 import { Entity, Column, PrimaryColumn } from 'typeorm';
 // 内部依赖
-import { CreateEntity, LogEntity, UpdateEntity } from '../common/common.entity.js';
+import {
+  CreateEntity,
+  LogEntity,
+  UpdateEntity,
+} from '../common/common.entity.js';
 
 /** 角色基类表 */
 export abstract class RoleBaseEntity {

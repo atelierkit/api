@@ -10,6 +10,7 @@ import { Reflector } from '@nestjs/core';
 import { AddressInfo } from 'net';
 import { Response, Request } from 'express';
 // 内部依赖
+import { API_KEY_ONLY } from '../api-key/api-key.constant.js';
 import { QueueService } from '../queue/queue.service.js';
 import { RedisService } from '../redis/redis.service.js';
 import { getClientIp } from '../req/req.decorator.js';
@@ -92,7 +93,15 @@ export class TokenGuard implements CanActivate {
       startAt: at,
     } as Partial<ReqEntity>;
     res['params'] = params;
-    if (path.startsWith('/passport')) {
+    /** 该路由是否只走 API Key 通道，注：学生端没有 JWT，靠 `@ApiKeyOnly()` 显式标记放行 */
+    const apiKeyOnly = this.reflector.getAllAndOverride<boolean>(API_KEY_ONLY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    // 注：只认显式标记，**不要**改成"带了 X-Api-Key 就跳过"——
+    // 那样随便塞一个假 Key 就能绕过登录态，等于给所有接口开后门；
+    // 真正的 Key 校验在 `ApiKeyGuard`（挂在具体路由上），这里只负责不拦
+    if (path.startsWith('/passport') || apiKeyOnly) {
       // 返回验证通过
       return true;
     }

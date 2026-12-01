@@ -11,6 +11,7 @@ import { FileInterceptor } from '@nestjs/platform-express';
 // 内部依赖
 import { Allow } from '../common/common.controller.js';
 import { ReqId } from '../req/req.decorator.js';
+import { ROLE_ADMIN } from '../role/role.constant.js';
 import { AVATAR_MAX_BYTES } from '../storage/storage.constant.js';
 import { AvatarService, UploadedImage } from './avatar.service.js';
 import { UserId } from './user.decorator.js';
@@ -58,8 +59,8 @@ export class UserAvatarController {
   /**
    * 管理员为目标用户上传头像
    *
-   * 注 1：管理端「用户管理 → 编辑」编辑的是别人的资料，不能走本人上传的接口
-   *      （否则会把自己的头像写到自己名下）
+   * 注 1：管理端「用户管理 → 编辑」用这个入口 —— 那里编辑的是别人的资料，
+   *      不能走本人上传的接口（否则会把自己的头像写到自己名下）
    * 注 2：仅管理员可用，操作者与目标用户都会记入操作日志
    * 注 3：路由放在 `@Post()` 之后，避免 `:id` 命中 `user/avatar` 本身
    *
@@ -70,7 +71,7 @@ export class UserAvatarController {
    * @returns 目标用户的新头像地址
    */
   @Post(':id')
-  @Allow('admin')
+  @Allow(ROLE_ADMIN)
   @UseInterceptors(
     FileInterceptor('file', {
       limits: { fileSize: AVATAR_MAX_BYTES, files: 1 },

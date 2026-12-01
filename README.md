@@ -36,7 +36,8 @@
   快照的 `recent` 同时返回活跃执行与最近 10 条已结束执行（否则失败原因随着收尾一起消失），
   `queue` 计数走 `count()` 而不是「取一页再数」（后者会被 `take` 钉死在页长）。
   行情表（`securities` / `trade_calendar` / `bars` / `adjust_factors` / `data_coverage` / `sync_tasks` / `sync_runs`）
-  落同库 public，DDL 见 `apps/api/data/entities/schema.ddl.sql`（含两条 synchronize 生成不了的**部分唯一索引**，须手工执行）。
+  落同库 public，由 `apps/api/database/migrations` 的基线迁移建全（含两条部分唯一索引
+  `IDX_sync_runs_plan` / `IDX_sync_runs_active`）；`schema.ddl.sql` 只作字段语义说明。
 - **`libs/`** —— 可复用 NestJS 库（当前为空，待两服务出现共享代码时拆分）。
 
 ## 功能
@@ -73,8 +74,8 @@
 1. **`apps/api` 必须单实例运行。** 行情同步的消费段跑在 api 进程内（`onApplicationBootstrap` 会做僵尸执行对账），
    多副本会互抢同一条正在跑的执行。⇒ 不要 `--scale api=2`，不要 HPA，Kubernetes 用 `replicas: 1` + `strategy: Recreate`。
 2. **产物与镜像里都没有 `.env`。** 配置只能从外部注入；缺 `POSTGRES_HOST` 或 `REDIS_HOST` 会直接拒绝启动（键位见 §6）。
-3. **生产环境不会自动建表。** `synchronize` 只在 `NODE_ENV=dev|demo` 生效（`apps/api/app.module.ts`），
-   而镜像内置的是 `NODE_ENV=production` ⇒ 空库首次启动**不会建任何表**，必须先按 §1.3 处理（最容易踩的一步）。
+3. **任何环境都不会自动建表。** `synchronize` 恒为 `false`（`database/data-source.options.ts`，dev/demo 也没有例外），
+   表结构只由迁移决定 ⇒ 空库首次启动**不会建任何表**，必须先跑 `yarn migration:run`（见 §1.3，最容易踩的一步）。
 
 ### 前置资源
 
@@ -112,34 +113,33 @@ yarn build:worker   # → dist/apps/worker/main.js（需要定时任务 / 队列
 
 #### 1.3 建表（生产首次部署必做）
 
-`NODE_ENV=production` 下 TypeORM 不做任何表结构同步，空库直接启动会因缺表报错。用 `demo` 借 `synchronize` 建一次：
+`synchronize` **恒为 false**（dev / demo 也不例外），表结构只由 `apps/api/database/migrations` 决定：
 
 ```bash
-# ① 以 demo 起一次，建出全部实体表（含行情表），看到
-#    "Nest application successfully started" 后 Ctrl-C
-NODE_ENV=demo node dist/apps/api/main.js
-
-# ② 补 synchronize 生成不了的部分唯一索引（见下方「行情表」）
-
-# ③ 校验并以生产模式启动
-NODE_ENV=production node dist/apps/api/main.js
+yarn migration:run     # 编译后按时间戳执行未跑过的迁移
+yarn migration:show    # 看哪些已执行、哪些待执行
 ```
+
+迁移清单与实体清单各只有一处来源：`database/migrations/index.ts`、`database/entities.ts`。
+空库 `migration:run` 会把 25 张既有表（含行情表与两条 `synchronize` 生成不了的部分唯一索引
+`IDX_sync_runs_plan` / `IDX_sync_runs_active`）、教辅业务表、`api_keys`、`aliyun_contacts` 一次建全。
+
+⚠️ **现网已有库不要直接跑基线**：`1-baseline`（`Baseline1796120000000`）描述的是**已经存在的结构**，
+在存量库上跑属于重复建表。存量库只登记、不执行：
+
+```sql
+CREATE TABLE IF NOT EXISTS migrations (
+  id SERIAL PRIMARY KEY, timestamp bigint NOT NULL, name varchar NOT NULL
+);
+INSERT INTO migrations (timestamp, name) VALUES (1796120000000, 'Baseline1796120000000');
+```
+
+登记之后再 `yarn migration:run`，只会执行基线之后的迁移（教辅业务表 / 知识点 / 复习调度 / 学生账号唯一 / 云服务联系人）。
+`schema.ddl.sql` 现在只作**字段语义说明**保留，建库以迁移为准。
 
 已有数据、需要单独给 `users` 补登录列时，用 `docs/auth-and-initialization.md` 第 2 节的 `ALTER TABLE`。
 ⚠️ 那段假设表已存在，**不是**从零建表脚本：空库执行会直接报 `relation "users" does not exist`。
 且顺序不能打乱（先加列 → 回填占位用户名 → 最后建唯一索引），否则唯一索引在第一行之后就冲突。
-
-**行情表的附加 DDL**：`apps/api/data/entities/schema.ddl.sql` 是**带说明的 Markdown**（正文里只有三段 SQL 代码块），
-不是可直接 `psql -f` 执行的脚本。`synchronize` 会建表，但生成不了两条部分唯一索引
-（`IDX_sync_runs_plan` / `IDX_sync_runs_active`）—— 少了它们，重复入队不会被挡住。抽出 sql 段执行：
-
-```bash
-export PG_URL="postgresql://$POSTGRES_USER:$POSTGRES_PSW@$POSTGRES_HOST:5432/$POSTGRES_DB"
-awk '/^```sql$/{f=1;next} /^```$/{f=0} f' apps/api/data/entities/schema.ddl.sql \
-  | psql "$PG_URL" -v ON_ERROR_STOP=1
-```
-
-文件里所有语句都是 `IF NOT EXISTS`，重复执行安全。
 
 #### 1.4 启动
 
@@ -311,13 +311,14 @@ docker run -d --name atelierkit-worker --network atelierkit --restart always \
 
 #### 3.4 首次建表
 
-先按 §1.3 让 api 以 `demo` 建一次表（`-e NODE_ENV=demo` 起容器，建完删掉该容器再按生产起），
-再用 PG 容器里的 `psql` 补部分唯一索引：
+镜像里已含 `dist/apps/api/database/data-source.js`，直接用容器跑迁移（**不要**再靠 `NODE_ENV=demo` 建表）：
 
 ```bash
-awk '/^```sql$/{f=1;next} /^```$/{f=0} f' apps/api/data/entities/schema.ddl.sql \
-  | docker exec -i atelierkit-pg psql -U atelierkit -d atelierkit -v ON_ERROR_STOP=1
+docker run --rm --network atelierkit --env-file .env ghcr.io/atelierkit/api:latest \
+  node ./node_modules/typeorm/cli.js migration:run -d dist/apps/api/database/data-source.js
 ```
+
+存量库同样先按 §1.3 的 `INSERT INTO migrations ...` 登记基线，再跑这条（否则会重复建表）。
 
 #### 3.5 升级与回滚
 
@@ -472,7 +473,7 @@ metadata:
   name: atelierkit-api-config
   namespace: atelierkit
 data:
-  NODE_ENV: production      # ⚠️ 不要用 dev/demo：那会让 synchronize 在生产库上改表
+  NODE_ENV: production      # 只影响日志/错误文案；表结构一律由迁移决定（synchronize 已恒为 false）
   PORT: '80'
   TZ: Asia/Shanghai
   ALLOW_SIGNUP: 'false'

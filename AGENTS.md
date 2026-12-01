@@ -239,8 +239,8 @@
   5. **两种「0 条」语义相反**：日 K 交易日返回 0 条 = 数据源未发布 ⇒ 停段不推台账；复权因子 0 条 = 当天无除权除息 ⇒ 照常推进。
   6. **实体列名与 DDL 两半都要断言**（`entities/entities.spec.ts` 用 `getMetadataArgsStorage` 比对 databaseName），
      单测走内存替身、真连 PG 才 `42703` 的坑。
-  7. **行情表 DDL 在 `data/entities/schema.ddl.sql`**，其中两条**部分唯一索引**（`IDX_sync_runs_plan` / `IDX_sync_runs_active`）
-     synchronize 生成不了，须手工执行；执行由用户自己做（遵守「不直接改库」纪律）。
+  7. **行情表由基线迁移建全**（`database/migrations/1796120000000-baseline.ts`，含两条部分唯一索引
+     `IDX_sync_runs_plan` / `IDX_sync_runs_active`）；`data/entities/schema.ddl.sql` 降级为**字段语义说明**，不再作为建库入口。
   8. **`bars` 4 个估值列（pe_ttm/pb_mrq/ps_ttm/pcf_ncf_ttm）必须 NULL 语义**：数据源空串表示无值，落 0 会让 PE/PB 全错且不报错。
   9. **涨跌色走 web 端 theme 变量**，后端不下发颜色语义，只下发原始数值。
   10. **批量写入必须按参数预算分批**（`data/sync/write-chunk.ts` 的 `chunkRows`）：PostgreSQL 的 Bind 消息里
@@ -270,6 +270,18 @@
      这个值**不能改成空串**：空串是手工执行的标记，不受该唯一索引约束。
      ⚠ 用巡检而不是 `setTimeout(20:00)`：20:00 那一刻进程恰好重启，一次性定时器就永久错过当天。
      手动同步与补更的边界要分开测（`sync-plan.service.spec.ts` 的「按交易日的同步上界」一组）。
+- **教辅模块**（`student` / `capture` / `wrong-question` / `knowledge` / `review` / `stats`）：从教辅仓库整体平移到本仓库，
+  接口前缀 `/student`、`/capture`、`/wrong-question`、`/knowledge`、`/review`、`/stats`。四条约定：
+  1. **表名前缀即归属**：教辅业务表一律 `teach_` 前缀（`teach_students` / `teach_student_relations` /
+     `teach_wrong_questions` / `teach_capture_images` / `teach_knowledge_points`），系统表（用户 / 角色 / 配置 / 日志 / `api_keys`）
+     **不带**前缀 —— 两边合一后靠前缀一眼分清某个表属于哪个域。
+  2. **角色只有三个**（`shared/role/role.constant.ts`）：`admin` / `parent` / `student`，`BUILTIN_ROLES` 在
+     `RoleService.onApplicationBootstrap` 用 `orIgnore` 补齐（不覆盖管理员改过的名称）。不设 `teacher`（§9 明确不做）。
+  3. **数据范围由 `scopeOf()` 决定**，不是由控制器自己判断：`admin` 全量、`parent` 只看 `teach_student_relations` 里
+     自己名下且 `status=active` 的学生、`student` 只看 `teach_students.account_user_id = 自己` 的那份档案。
+     学生的 `account_user_id` 没回填 ⇒ 学生端登录后范围为空（表现为「什么都看不到」而不是报错）。
+  4. **`capture` 有两个通道**：浏览器走令牌；采集端走 `X-Api-Key`（路由标 `@ApiKeyOnly()`，`TokenGuard` 放行后由
+     `ApiKeyGuard` 校验）。**不要把 `@ApiKeyOnly()` 改成「带 Key 就跳过登录」**，那等于给所有接口开后门。
 - **`@shared` 路径别名**：根 `tsconfig.json` 的 `paths` 声明 `@shared` → `apps/api/shared/index.ts`、`@shared/*` → `apps/api/shared/*`。
   `shared/` **之外**的代码（`app.module.ts` 等）用 `import { SharedModule } from '@shared'` 或 `@shared/<目录>/<文件>.js`；
   `shared/` **内部**仍用相对路径（保持目录可整体搬迁，也不引入循环依赖风险）。
@@ -280,6 +292,23 @@
 - ⚠️ **源码目录里不该出现 `.js` / `.js.map` / `.d.ts`**：`dist/` 之外出现它们，说明有文件被 tsc 在 rootDir 之外**就地 emit** 了
   （典型触发：给 `apps/worker` 加一条 `@shared` 导入去「试一下」，会连带把 `apps/api/shared` 整棵树的三种产物吐回源码目录）。
   这些是构建垃圾，`git status` 核对后直接删；提交前务必扫一眼（本项目 `declaration: true` + `composite: true`，产物正常只落在 `dist/apps/<project>/`）。
+
+## 数据库与迁移（`apps/api/database`）
+
+- **表结构只由迁移决定**：`synchronize` 恒为 `false`（`data-source.options.ts` 写死，dev / demo 没有例外）。
+  曾按 `NODE_ENV` 在 dev/demo 打开它，结果「开发库按实体长、生产库按迁移长」，两边悄悄分叉，症状只在换新库时出现。
+- **两个单一来源**：实体清单 `database/entities.ts` 的 `ENTITIES`、迁移清单 `database/migrations/index.ts` 的 `MIGRATIONS`。
+  `entities.spec.ts` 对着磁盘上每个 `*.entity.ts` 反向核对（漏登记 = 门禁红），`migrations.cover.spec.ts` 再核对
+  「每个登记实体都有迁移建表」，并禁止迁移里再出现 `teach_users` / `teach_roles` / `teach_settings` 这类带前缀的系统表。
+- **新增实体 = 两处都要改**：`ENTITIES` + 一条迁移（现有库上用 `yarn migration:generate`，或手写 DDL）。
+  只加实体不加迁移，本地因为表早就在而毫无症状，换新库才缺表。
+- **`1-baseline`（`Baseline1796120000000`）只登记、不在存量库执行**：它由 `pg_dump --schema-only` 生成，
+  描述的是 `atelier` 库既有 25 张表。存库首次迁移前先往 `migrations` 表插一行
+  （`1796120000000` / `Baseline1796120000000`），否则会重复建表。README §1.3 给了现成的 SQL。
+- **应用与迁移连的是同一个库**：`AppModule` 与 CLI 都走 `buildDataSourceOptions()`，别再在 `app.module.ts` 里单写 host/port。
+- **迁移不进覆盖率分母**（`vitest.config.ts` 的 exclude）：纯声明式 DDL 没有分支可测，正确性靠「空库 run 一次、结构对得上」。
+- 命令：`yarn migration:run` / `migration:show` / `migration:revert`（均先 `yarn build`）；镜像内用
+  `node ./node_modules/typeorm/cli.js migration:run -d dist/apps/api/database/data-source.js`。
 
 ## 日志口径（默认输出启动信息与异常，压制请求级追踪）
 

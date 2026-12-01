@@ -25,7 +25,7 @@
 - `email` 是**可空列**：邮箱降级为可选资料后，多个用户都不填会都存成空串而撞上唯一索引（PostgreSQL 的唯一索引不限制多个 `NULL`，但限制多个空串）。`users_logs.email` 同为可空。
 - `password` 上的 `select: false` 很关键：`show()` / `index()` 用的是 select 白名单，任何 `find()` 全字段查询也不会带上哈希，比逐个方法补字段安全。
 
-`production` 下 `synchronize` 不生效，建库 / 加列必须手工执行：
+`synchronize` 已恒为 `false`（dev / demo 也不例外），建库走 `yarn migration:run`；已有库要单独补列时仍可手工执行：
 
 ```sql
 ALTER TABLE users      ADD COLUMN IF NOT EXISTS username    text   NOT NULL DEFAULT '';

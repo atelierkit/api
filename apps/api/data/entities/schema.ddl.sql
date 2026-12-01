@@ -1,10 +1,14 @@
 # 行情数据表 DDL（atelierkit/api 的 public schema）
 
+> ⚠️ **2026-12-01 起建库不再走本文件**：表结构由 `apps/api/database/migrations` 决定
+> （`1796120000000-baseline.ts` 已含这 7 张表与两条部分唯一索引）。本文件**只作字段语义说明**保留 ——
+> 想知道某个列的含义、或核对实体与列名是否一致（`entities.spec.ts` 在守）时看它，
+> 想建表请跑 `yarn migration:run`。别再按下面的 SQL 手工建表，否则会和迁移分叉。
+>
 > 说明：行情表统一落 `public`，表结构与 `data/entities/*.entity.ts` 严格对应（实体与 DDL 两侧的列名都有单测断言）。
-> **由用户在库上手工执行**（遵守「不直接改库」纪律）。
 >
 > ⚠️ TypeORM `synchronize` 生成不了「部分唯一索引」，因此最后两条（`IDX_sync_runs_plan` / `IDX_sync_runs_active`）
-> **必须手工执行**；开发库若开了 synchronize，它会建表但不会建这两条索引，联调时「重复入队没被挡住」就是这个原因。
+> 只能写在迁移里；少建它们，重复入队不会被挡住。
 
 ## 一、业务表（4 张）
 

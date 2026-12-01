@@ -3,8 +3,14 @@ import { Logger } from '@nestjs/common';
 import { mkdir, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 // 内部依赖
-import { STATIC_URL_PREFIX } from './storage.constant.js';
+import {
+  STATIC_URL_PREFIX,
+  STORAGE_DRIVER_KEY,
+  STORAGE_DRIVER_LOCAL,
+  STORAGE_DRIVER_S3,
+} from './storage.constant.js';
 import { storageRoot, toPublicUrl, toStoragePath } from './storage.util.js';
+import { createS3Storage } from './s3.storage.js';
 
 /**
  * 文件存储抽象
@@ -29,12 +35,15 @@ export interface FileStorage {
   remove(key: string): Promise<void>;
 
   /**
-   * 存储 key 转公开访问地址
+   * 存储 key 转可访问地址
+   *
+   * 注：返回 Promise 是为了兼容对象存储 —— 私有桶要现签 URL，签名是异步的；
+   * 本地实现直接解析成 `/static/...`，异步外壳不增加任何成本。
    *
    * @param key 存储 key
-   * @returns 公开访问地址
+   * @returns 可访问地址
    */
-  url(key: string): string;
+  url(key: string): Promise<string>;
 }
 
 /** 本地磁盘存储 */
@@ -95,12 +104,12 @@ export class LocalFileStorage implements FileStorage {
    * @param key 存储 key
    * @returns 公开访问地址
    */
-  url(key: string): string {
+  async url(key: string): Promise<string> {
     return toPublicUrl(key);
   }
 }
 
-/** 存储实现单例，注：当前只有本地实现，接入对象存储后按配置在这里切换 */
+/** 存储实现单例，注：按 `STORAGE_DRIVER` 在本地与 S3 之间切换 */
 let instance: FileStorage | null = null;
 
 /**
@@ -110,9 +119,31 @@ let instance: FileStorage | null = null;
  */
 export function fileStorage(): FileStorage {
   if (!instance) {
-    instance = new LocalFileStorage();
+    instance = createFileStorage();
   }
   return instance;
+}
+
+/**
+ * 按配置创建存储实现
+ *
+ * 注：配置错误必须在启动/首次调用时直接抛出，不能静默回退到本地 ——
+ * 否则容器里以为在用对象存储，实际文件写进了临时层，重建即丢。
+ *
+ * @returns 文件存储实现
+ */
+function createFileStorage(): FileStorage {
+  /** 驱动名 */
+  const driver = (process.env[STORAGE_DRIVER_KEY] ?? STORAGE_DRIVER_LOCAL).trim();
+  if (driver === STORAGE_DRIVER_S3) {
+    return createS3Storage();
+  }
+  if (driver !== STORAGE_DRIVER_LOCAL) {
+    throw new Error(
+      `不支持的 STORAGE_DRIVER：${driver}（可选 ${STORAGE_DRIVER_LOCAL} / ${STORAGE_DRIVER_S3}）`,
+    );
+  }
+  return new LocalFileStorage();
 }
 
 /**

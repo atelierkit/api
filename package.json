@@ -30,6 +30,8 @@
     "docker:build:api": "docker build -f apps/api/Dockerfile -t atelierkit/api ."
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1179.0",
+    "@aws-sdk/s3-request-presigner": "^3.1179.0",
     "@nestjs/common": "^12.0.1",
     "@nestjs/config": "^12.0.1",
     "@nestjs/core": "^12.0.1",

@@ -61,8 +61,10 @@ describe('LocalFileStorage', () => {
     await expect(storage.remove('../../etc/passwd')).resolves.toBeUndefined();
   });
 
-  it('url 把 key 转成 /static/ 下的地址', () => {
+  it('url 把 key 转成 /static/ 下的地址', async () => {
     const storage = new LocalFileStorage(root);
-    expect(storage.url('avatar/a.webp')).toBe('/static/avatar/a.webp');
+    await expect(storage.url('avatar/a.webp')).resolves.toBe(
+      '/static/avatar/a.webp',
+    );
   });
 });

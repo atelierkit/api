@@ -203,7 +203,7 @@ export class UserService extends CommonService<UserEntity, UserLogEntity> {
    * @param reqId 请求日志ID
    * @returns 用户ID
    * @throws NotFoundException 用户不存在时抛出
-   * @throws ConflictException 邮箱被其他用户占用时抛出
+   * @throws ConflictException 用户名或邮箱被其他用户占用时抛出
    */
   async update(
     id: number,
@@ -211,7 +211,7 @@ export class UserService extends CommonService<UserEntity, UserLogEntity> {
     userId: number = 0,
     reqId: number = 0,
   ) {
-    /** 用户，注：需要邮箱原值判断「是否真的换了邮箱」 */
+    /** 用户，注：需要邮箱与用户名原值判断「是否真的改了」 */
     const user = await this.show(id, 'status');
     if (!user) {
       throw new NotFoundException(`当前用户不存在！`);
@@ -224,6 +224,23 @@ export class UserService extends CommonService<UserEntity, UserLogEntity> {
       const exist = await this.userRepository.existsBy({ email });
       if (exist) {
         throw new ConflictException(`邮箱${email}已被使用！`);
+      }
+    }
+    /**
+     * 归一化用户名
+     *
+     * 注：与建号走同一个 `checkUsername`（trim + 小写 + 字符与长度规则），
+     * 改名后令牌仍以用户ID识别（`<id>:<code>`），当前会话不会失效。
+     * 未提交（`undefined`）表示不改；提交空串视作非法，由 `checkUsername` 拦下。
+     */
+    const username =
+      value.username === undefined ? undefined : this.checkUsername(value.username);
+    // 用户名被其他账号占用时提前拦截，注：自己沿用原用户名不算冲突
+    if (username && username !== user.username) {
+      /** 用户名存在标记 */
+      const exist = await this.userRepository.existsBy({ username });
+      if (exist) {
+        throw new ConflictException(`用户名${username}已被占用！`);
       }
     }
     /** 被替换掉的旧头像 key，注：只有提交了 avatar 才需要清理 */
@@ -240,18 +257,32 @@ export class UserService extends CommonService<UserEntity, UserLogEntity> {
     const avatar =
       value.avatar === undefined ? undefined : this.toAvatarKey(value.avatar);
     /** 更新结果 */
-    const result = await super.update(
-      id,
-      {
-        ...(value.name === undefined ? {} : { name: value.name.trim() }),
-        ...(avatar === undefined ? {} : { avatar }),
-        ...(value.email === undefined ? {} : { email }),
-        ...(value.status === undefined ? {} : { status: value.status }),
-        ...(value.roles === undefined ? {} : { roles: value.roles }),
-      },
-      userId,
-      reqId,
-    );
+    let result: number;
+    try {
+      result = await super.update(
+        id,
+        {
+          ...(username === undefined ? {} : { username }),
+          ...(value.name === undefined ? {} : { name: value.name.trim() }),
+          ...(avatar === undefined ? {} : { avatar }),
+          ...(value.email === undefined ? {} : { email }),
+          ...(value.status === undefined ? {} : { status: value.status }),
+          ...(value.roles === undefined ? {} : { roles: value.roles }),
+        },
+        userId,
+        reqId,
+      );
+    } catch (error) {
+      /**
+       * 并发改名：上面的预检查与被占用之间可能插进另一个请求，最终由唯一索引拦下。
+       * 这种 23505 要给 409 而不是 500 —— 前端要按「换一个名字」提示用户。
+       */
+      const code = (error as { code?: string })?.code;
+      if (code === '23505') {
+        throw new ConflictException('用户名或邮箱已被占用！');
+      }
+      throw error;
+    }
     // 先落库再删文件：删除失败的代价是一个孤儿文件，反过来（先删后落库）会让头像直接 404
     if (staleKey && staleKey !== avatar) {
       await fileStorage().remove(staleKey);

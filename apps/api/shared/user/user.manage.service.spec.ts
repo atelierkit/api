@@ -317,5 +317,84 @@ describe('UserService 管理端建号与改资料', () => {
         service.update(5, { name: '开发' }, 7, 9),
       ).rejects.toBeInstanceOf(NotFoundException);
     });
+
+    it('改名时归一化：去首尾空格并转小写', async () => {
+      /** 被测服务与替身 */
+      const { service, repository } = serviceOf();
+      repository.findOne.mockResolvedValue({ ...EXIST });
+      // 注：顺序是「先查用户名是否被占」→「再由基类查对象是否存在」
+      repository.existsBy
+        .mockResolvedValueOnce(false)
+        .mockResolvedValueOnce(true);
+      await service.update(5, { username: '  New_Name  ' }, 7, 9);
+      /** 更新数据 */
+      const value = repository.update.mock.calls[0][1] as Record<
+        string,
+        unknown
+      >;
+      expect(value.username).toBe('new_name');
+    });
+
+    it('改名与他人冲突时拒绝，且不写库', async () => {
+      /** 被测服务与替身 */
+      const { service, repository } = serviceOf();
+      repository.findOne.mockResolvedValue({ ...EXIST });
+      // 注：第一次是基类的「对象是否存在」，第二次是用户名的查重
+      repository.existsBy
+        .mockResolvedValueOnce(true)
+        .mockResolvedValueOnce(true);
+      await expect(
+        service.update(5, { username: 'taken' }, 7, 9),
+      ).rejects.toBeInstanceOf(ConflictException);
+      expect(repository.update).not.toHaveBeenCalled();
+    });
+
+    it('用户名归一化后与原值相同则不算冲突、也不多查一次', async () => {
+      /** 被测服务与替身 */
+      const { service, repository } = serviceOf();
+      repository.findOne.mockResolvedValue({ ...EXIST });
+      repository.existsBy.mockResolvedValue(true);
+      await service.update(5, { username: ' DEV_01 ' }, 7, 9);
+      // 仅基类的「对象是否存在」查了一次
+      expect(repository.existsBy).toHaveBeenCalledTimes(1);
+    });
+
+    it('用户名不符合规则时抛 400，且不写库', async () => {
+      /** 被测服务与替身 */
+      const { service, repository } = serviceOf();
+      repository.findOne.mockResolvedValue({ ...EXIST });
+      repository.existsBy.mockResolvedValue(true);
+      await expect(
+        service.update(5, { username: 'a' }, 7, 9),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(repository.update).not.toHaveBeenCalled();
+    });
+
+    it('并发改名撞唯一索引（23505）时转成 409', async () => {
+      /** 被测服务与替身 */
+      const { service, repository } = serviceOf();
+      repository.findOne.mockResolvedValue({ ...EXIST });
+      repository.existsBy.mockResolvedValue(true);
+      repository.update.mockRejectedValueOnce(
+        Object.assign(new Error('duplicate key'), { code: '23505' }),
+      );
+      await expect(
+        service.update(5, { username: 'raced' }, 7, 9),
+      ).rejects.toBeInstanceOf(ConflictException);
+    });
+
+    it('不提交用户名时不动它（保持原值）', async () => {
+      /** 被测服务与替身 */
+      const { service, repository } = serviceOf();
+      repository.findOne.mockResolvedValue({ ...EXIST });
+      repository.existsBy.mockResolvedValue(true);
+      await service.update(5, { name: '开发' }, 7, 9);
+      /** 更新数据 */
+      const value = repository.update.mock.calls[0][1] as Record<
+        string,
+        unknown
+      >;
+      expect('username' in value).toBe(false);
+    });
   });
 });

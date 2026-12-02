@@ -143,6 +143,16 @@ export class EmailConfirmDto {
 
 /** 用户信息修改DTO */
 export class UserUpdateDto {
+  /**
+   * 登录用户名
+   *
+   * 注：**可选**，不传表示不改。允许用户自己改登录名（与管理员改号同一套规则：
+   * 归一化小写 + 唯一性校验），改后令牌仍按用户ID识别，当前会话不会失效。
+   */
+  @IsOptional()
+  @IsString({ message: '用户名格式不正确！' })
+  username?: string;
+
   /** 昵称 */
   @IsNotEmpty({ message: '昵称不能为空' })
   name!: string;
@@ -217,6 +227,16 @@ export class UserManageCreateDto {
  * 或 `/passport/reset`（邮箱验证码），避免管理员接口顺手重置他人密码
  */
 export class UserManageUpdateDto {
+  /**
+   * 登录用户名
+   *
+   * 注：**可选**，不传表示不改。管理员改号的规则与建号一致（归一化小写、3-20 位、
+   * 与其他账号不重复）；令牌按用户ID识别，改名不影响该用户已登录的会话。
+   */
+  @IsOptional()
+  @IsString({ message: '用户名格式不正确！' })
+  username?: string;
+
   /** 昵称 */
   @IsOptional()
   @IsString({ message: '昵称格式不正确！' })

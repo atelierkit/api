@@ -681,3 +681,19 @@ describe('解除账号绑定', () => {
     );
   });
 });
+
+describe('取自己的档案ID', () => {
+  it('账号绑定了档案 → 返回该档案ID', async () => {
+    const { service } = serviceOf({ ownStudentId: 12 });
+
+    await expect(service.ownStudentIdOf(5)).resolves.toBe(12);
+  });
+
+  it('未绑定 → 403（只有绑了档案的账号才谈得上自助签 Key）', async () => {
+    const { service } = serviceOf({ ownStudentId: null });
+
+    await expect(service.ownStudentIdOf(5)).rejects.toBeInstanceOf(
+      ForbiddenException,
+    );
+  });
+});

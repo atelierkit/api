@@ -1,9 +1,19 @@
 // 外部依赖
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  ConflictException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 // 内部依赖
-import { SCOPE_WQ_WRITE, API_KEY_TOUCH_INTERVAL } from './api-key.constant.js';
+import {
+  API_KEY_TOUCH_INTERVAL,
+  SCOPE_WQ_WRITE,
+  SELF_KEY_MAX,
+  SELF_KEY_TTL_MS,
+} from './api-key.constant.js';
 import { ApiKeyCreateDto } from './api-key.dto.js';
 import { ApiKeyEntity } from './api-key.entity.js';
 import { generateKey, hashKey, keyPrefixOf } from './api-key.util.js';
@@ -121,6 +131,66 @@ export class ApiKeyService {
       lastUsedAt: 0,
       createdAt: at,
     };
+  }
+
+  /**
+   * 学生自助签发一把 Key
+   *
+   * 与管理员通道的三处差异，都是安全边界而不是偏好：
+   * 1. **有效期固定 365 天**，不接受调用方指定 —— 过期策略不该由持登录态的学生自己放宽；
+   * 2. **最多 3 把有效 Key** —— 换电脑不必撤销旧的，但也不能无限累积；
+   * 3. scope 仍是 `wq:write`，读接口一律走浏览器登录。
+   *
+   * @param studentId 学生ID，注：由调用方从登录账号映射，不接受请求体
+   * @param values 签发参数，注：只用 `name`，`expiresAt` 被忽略
+   * @param userId 操作账号ID
+   * @param reqId 请求ID
+   * @returns 含明文 Key 的视图
+   * @throws ConflictException 有效 Key 已达上限时抛出
+   */
+  async issueSelf(
+    studentId: number,
+    values: ApiKeyCreateDto,
+    userId: number,
+    reqId: number,
+  ): Promise<ApiKeyIssuedView> {
+    /** 当前有效 Key 数 */
+    const active = await this.activeCountOf(studentId);
+    if (active >= SELF_KEY_MAX) {
+      throw new ConflictException(
+        `最多同时保留 ${SELF_KEY_MAX} 把有效密钥，请先撤销不用的`,
+      );
+    }
+    // 注：显式构造而不是展开 DTO —— 展开会把 `expiresAt` 一并带进去，
+    // 而那正是自助通道要忽略的字段
+    return this.issue(
+      studentId,
+      { name: values.name, expiresAt: Date.now() + SELF_KEY_TTL_MS },
+      userId,
+      reqId,
+    );
+  }
+
+  /**
+   * 数一个学生当前有效的 Key（未撤销且未过期）
+   *
+   * 注：不用 `count()` —— "永不过期"是 `expires_at = 0`，与"已过期"是两个条件，
+   * 塞进一条 SQL 只能写成 `expires_at = 0 OR expires_at > now`，后续改规则容易漏。
+   * 一个学生最多几把 Key，取回来过滤的成本可以忽略。
+   *
+   * @param studentId 学生ID
+   * @returns 有效 Key 数
+   */
+  private async activeCountOf(studentId: number): Promise<number> {
+    /** 未撤销的行 */
+    const rows = await this.keyRepository.find({
+      where: { studentId, revokedAt: 0 },
+      select: { expiresAt: true },
+    });
+    /** 当前时间 */
+    const now = Date.now();
+    return rows.filter((row) => row.expiresAt === 0 || row.expiresAt > now)
+      .length;
   }
 
   /**

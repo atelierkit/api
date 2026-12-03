@@ -42,3 +42,21 @@ export function hashKey(key: string): string {
 export function keyPrefixOf(key: string): string {
   return key.slice(0, API_KEY_PREFIX_LENGTH);
 }
+
+/**
+ * 生成桌面端凭据文件的内容
+ *
+ * 输出是 `KEY=VALUE` 两行，学生下载后直接放进
+ * `~/.workbuddy/teach/capture.env`，**不需要手抄、也不需要贴进对话** ——
+ * 后者等于把凭据发给云端模型，是明确禁止的做法。
+ *
+ * @param key 明文 Key
+ * @param apiBase 后端对外地址，注：取服务端配置，不由前端拼
+ * @returns 文件内容（以换行结尾）
+ */
+export function captureConfigOf(key: string, apiBase: string): string {
+  // 注：去掉尾部斜杠 —— 否则脚本拼 `/capture/ping` 会得到 `//capture/ping`，
+  // 部分反代会 404，排查时会误以为是 Key 失效
+  const base = apiBase.trim().replace(/\/+$/, '');
+  return `TEACH_API_BASE=${base}\nTEACH_API_KEY=${key}\n`;
+}

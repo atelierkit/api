@@ -6,7 +6,7 @@ import {
   API_KEY_PREFIX,
   API_KEY_PREFIX_LENGTH,
 } from './api-key.constant.js';
-import { generateKey, hashKey, keyPrefixOf } from './api-key.util.js';
+import { captureConfigOf, generateKey, hashKey, keyPrefixOf } from './api-key.util.js';
 
 describe('生成 Key', () => {
   it('前缀是 wqk_，总长 28（前缀 4 + 18 字节 base64url 的 24 位）', () => {
@@ -57,5 +57,25 @@ describe('取可见前缀', () => {
     const key = generateKey();
     expect(keyPrefixOf(key)).toBe(key.slice(0, 12));
     expect(key.slice(12)).toHaveLength(16);
+  });
+});
+
+describe('生成凭据文件', () => {
+  it('输出两行 KEY=VALUE，以换行结尾（下载后可直接落盘）', () => {
+    expect(captureConfigOf('wqk_abc', 'https://api.example.com')).toBe(
+      'TEACH_API_BASE=https://api.example.com\nTEACH_API_KEY=wqk_abc\n',
+    );
+  });
+
+  it('去掉地址尾部斜杠 —— 否则脚本拼出 //capture/ping，部分反代会 404', () => {
+    expect(captureConfigOf('wqk_abc', 'https://api.example.com///')).toContain(
+      'TEACH_API_BASE=https://api.example.com\n',
+    );
+  });
+
+  it('地址未配置时该行留空，不伪造默认值', () => {
+    expect(captureConfigOf('wqk_abc', '   ')).toBe(
+      'TEACH_API_BASE=\nTEACH_API_KEY=wqk_abc\n',
+    );
   });
 });

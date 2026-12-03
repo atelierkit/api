@@ -188,6 +188,29 @@ export class StudentService {
   }
 
   /**
+   * 取当前账号自己的学生档案ID
+   *
+   * 注：不能从 `scopeOf()` 推断 —— 学生的范围是 `[ownId]`，看起来"只有一个"，
+   * 但管理员的范围是 `all`（`studentIds` 为空），用范围反推会直接拿到空数组。
+   * 这里按 `account_user_id` 精确查一次，语义与用途都明确。
+   *
+   * @param userId 当前账号ID
+   * @returns 学生档案ID
+   * @throws ForbiddenException 账号未绑定学生档案时抛出
+   */
+  async ownStudentIdOf(userId: number): Promise<number> {
+    /** 该账号自己的档案 */
+    const own = await this.studentRepository.findOne({
+      where: { accountUserId: userId },
+      select: { id: true },
+    });
+    if (!own) {
+      throw new ForbiddenException('当前账号未绑定学生档案');
+    }
+    return own.id;
+  }
+
+  /**
    * 创建学生档案
    *
    * 注：只有管理员与家长可以建档；学生不能给自己或他人建档（见 `canAdministerStudents`）。

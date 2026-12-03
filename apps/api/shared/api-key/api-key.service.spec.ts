@@ -1,8 +1,8 @@
 // 外部依赖
-import { Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, Logger, NotFoundException } from '@nestjs/common';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 // 内部依赖
-import { SCOPE_WQ_WRITE } from './api-key.constant.js';
+import { SCOPE_WQ_WRITE, SELF_KEY_TTL_MS } from './api-key.constant.js';
 import { ApiKeyEntity } from './api-key.entity.js';
 import { ApiKeyService } from './api-key.service.js';
 import { hashKey } from './api-key.util.js';
@@ -40,7 +40,14 @@ function serviceOf(options: { record?: ApiKeyEntity | null; rows?: ApiKeyEntity[
   /** Key 仓储替身 */
   const keyRepository = {
     findOne: vi.fn(async (_arg: unknown) => options.record ?? null),
-    find: vi.fn(async (_arg: unknown) => options.rows ?? []),
+    find: vi.fn(async (arg: { where?: { revokedAt?: number } }) => {
+      const rows = options.rows ?? [];
+      // 注：只模拟本文件用到的 `revokedAt` 条件，其余按"全量返回"
+      const revokedAt = arg?.where?.revokedAt;
+      return revokedAt === undefined
+        ? rows
+        : rows.filter((row) => row.revokedAt === revokedAt);
+    }),
     insert: vi.fn(async (_value: unknown) => ({ identifiers: [{ id: 9 }] })),
     update: vi.fn(async (_criteria: unknown, _value: unknown) => ({
       affected: 1,
@@ -202,5 +209,70 @@ describe('更新最近使用时间', () => {
     const { service, keyRepository } = serviceOf();
     keyRepository.update.mockRejectedValue(new Error('连接中断'));
     await expect(service.touch(7, 0)).resolves.toBe(false);
+  });
+});
+
+describe('学生自助签发', () => {
+  it('有效期固定 365 天，scope 仍是 wq:write', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-02T10:00:00Z'));
+    try {
+      const { service, keyRepository } = serviceOf({ rows: [] });
+
+      const issued = await service.issueSelf(1, { name: '我的电脑' }, 1, 88);
+
+      /** 写入列 */
+      const inserted = keyRepository.insert.mock.calls[0][0] as unknown as {
+        studentId: number;
+        name: string;
+        scopes: string[];
+        expiresAt: number;
+      };
+      expect(inserted.studentId).toBe(1);
+      expect(inserted.name).toBe('我的电脑');
+      expect(inserted.scopes).toEqual([SCOPE_WQ_WRITE]);
+      expect(inserted.expiresAt).toBe(Date.now() + SELF_KEY_TTL_MS);
+      expect(issued.expiresAt).toBe(Date.now() + SELF_KEY_TTL_MS);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('忽略调用方指定的过期时间 —— 过期策略不由持登录态的学生决定', async () => {
+    const { service, keyRepository } = serviceOf({ rows: [] });
+
+    await service.issueSelf(1, { expiresAt: Date.now() + 10 * 365 * 86400000 }, 1, 88);
+
+    /** 写入列 */
+    const inserted = keyRepository.insert.mock.calls[0][0] as unknown as {
+      expiresAt: number;
+    };
+    expect(inserted.expiresAt).toBeLessThanOrEqual(Date.now() + SELF_KEY_TTL_MS);
+  });
+
+  it('已有 3 把有效 Key → 409，且不写库', async () => {
+    const { service, keyRepository } = serviceOf({
+      rows: [recordOf({ id: 1 }), recordOf({ id: 2 }), recordOf({ id: 3 })],
+    });
+
+    await expect(
+      service.issueSelf(1, {}, 1, 88),
+    ).rejects.toBeInstanceOf(ConflictException);
+    expect(keyRepository.insert).not.toHaveBeenCalled();
+  });
+
+  it('已撤销与已过期的 Key 不占名额', async () => {
+    const { service, keyRepository } = serviceOf({
+      rows: [
+        recordOf({ id: 1 }),
+        recordOf({ id: 2 }),
+        recordOf({ id: 3, revokedAt: 1000 }),
+        recordOf({ id: 4, expiresAt: Date.now() - 1000 }),
+      ],
+    });
+
+    await service.issueSelf(1, {}, 1, 88);
+
+    expect(keyRepository.insert).toHaveBeenCalledTimes(1);
   });
 });

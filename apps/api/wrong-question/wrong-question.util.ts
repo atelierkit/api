@@ -1,19 +1,23 @@
 // 内部依赖
 import type { CreateEntity, UpdateEntity, ValidationField } from '@shared';
 import { PG_UNIQUE_VIOLATION } from '../capture/capture.constant.js';
-import type { QuestionItemDto } from './wrong-question.dto.js';
+import type { QuestionItemDto, ThinkingStepDto } from './wrong-question.dto.js';
 import {
+  AUTO_CONFIRM_MIN_CONFIDENCE,
   QUESTION_DRAFT,
   QUESTION_INCOMPLETE,
+  SOLUTION_SOURCE_AGENT,
   VERDICT_UNKNOWN,
+  VERDICT_WRONG,
 } from './wrong-question.constant.js';
 import type {
   CauseTag,
   QuestionStatus,
   QuestionType,
+  SolutionSource,
   Verdict,
 } from './wrong-question.constant.js';
-import type { QuestionOption } from './wrong-question.entity.js';
+import type { QuestionOption, ThinkingStep } from './wrong-question.entity.js';
 
 /**
  * 批量提交的逐题结果
@@ -36,8 +40,13 @@ export interface QuestionRef {
 
 /** 写入一条题目时需要的身份与审计信息 */
 export interface QuestionWriteContext {
-  /** 来源图片ID */
-  imageId: number;
+  /**
+   * 来源图片ID
+   *
+   * 注：显式允许 `null` —— 纯文字录入（`POST /capture/text`）没有图片。
+   * 实体列本身可空，这里的类型只是把"可以没有图"写进编译期。
+   */
+  imageId: number | null;
   /** 所属学生ID，注：来自 API Key */
   studentId: number;
   /** 请求日志ID */
@@ -79,6 +88,14 @@ export interface QuestionContent {
   nodeIds: string[];
   /** 错因标签 */
   causeTags: CauseTag[];
+  /** 错误情况 */
+  errorAnalysis: string;
+  /** 正确解法 */
+  solution: string;
+  /** 解题思维链 */
+  thinkingChain: ThinkingStep[] | null;
+  /** 解析来源 */
+  solutionSource: SolutionSource;
   /** 难度 */
   difficulty: number;
   /** 识别置信度 */
@@ -89,12 +106,19 @@ export interface QuestionContent {
 export interface QuestionInsert extends QuestionContent {
   /** 所属学生ID */
   studentId: number;
-  /** 来源图片ID */
-  imageId: number;
+  /** 来源图片ID，注：纯文字录入时为 null */
+  imageId: number | null;
   /** 图内题号 */
   seq: number;
-  /** 状态，注：agent 刚识别、人还没看，一律 `draft` */
+  /** 状态，注：默认 `draft`；自动确认时为 `confirmed` */
   status: QuestionStatus;
+  /**
+   * 下次复习时间
+   *
+   * 注：只在自动确认时出现 —— 确认后**次日**才进复习队列（与人工确认同一产品决策）。
+   * 落 `draft` 的行不写这一列，保持实体默认值 0（待复习）。
+   */
+  nextReviewAt?: number;
   /** 创建信息 */
   create: CreateColumns;
   /** 更新信息 */
@@ -172,6 +196,28 @@ export function splitByComplete<T extends { complete: boolean }>(
 }
 
 /**
+ * 这道题是否够格自动确认
+ *
+ * 三个条件同时成立才自动进「已确认」，其余一律留 `draft` 等人工复核：
+ * 1. `complete` —— 题干完整（残缺题本来就不入库，这里是防御性判一遍）；
+ * 2. `confidence >= 0.75` —— 识别够有把握；
+ * 3. `verdict === wrong` —— **明确的错题**。判为 `right` / `unknown` 的不自动确认：
+ *    前者不该进错题本，后者连"错没错"都没定，自动确认等于凭空造一条学习任务。
+ *
+ * @param item 提交的一道题
+ * @returns 是否自动确认
+ */
+export function shouldAutoConfirm(
+  item: Pick<QuestionItemDto, 'complete' | 'confidence' | 'verdict'>,
+): boolean {
+  return (
+    item.complete &&
+    (item.confidence ?? 0) >= AUTO_CONFIRM_MIN_CONFIDENCE &&
+    item.verdict === VERDICT_WRONG
+  );
+}
+
+/**
  * 取题目内容列
  *
  * 注：缺省值与实体列默认值保持一致，显式写出是为了让"agent 没给这一项"时的入库值
@@ -193,9 +239,36 @@ export function questionContentOf(item: QuestionItemDto): QuestionContent {
     verdict: item.verdict ?? VERDICT_UNKNOWN,
     nodeIds: item.nodeIds ?? [],
     causeTags: item.causeTags ?? [],
+    errorAnalysis: item.errorAnalysis ?? '',
+    solution: item.solution ?? '',
+    thinkingChain: thinkingStepsOf(item.thinkingChain),
+    solutionSource: item.solutionSource ?? SOLUTION_SOURCE_AGENT,
     difficulty: item.difficulty ?? 3,
     confidence: item.confidence ?? 0,
   };
+}
+
+/**
+ * 把思维链 DTO 规范成入库形态
+ *
+ * 注 1：显式映射成纯对象，不直接把 DTO 实例塞进 jsonb —— 将来给 DTO 加属性或方法时，
+ * 那些东西会跟着被序列化进库，而库里的形状应当只由实体接口决定。
+ * 注 2：空数组一律落 `null`。前端只判 `chain?.length` 一处，不必区分"空数组"与"没有"。
+ *
+ * @param steps 提交的思维链
+ * @returns 入库形态，无有效步骤时为 null
+ */
+export function thinkingStepsOf(
+  steps: readonly ThinkingStepDto[] | undefined,
+): ThinkingStep[] | null {
+  if (!steps?.length) {
+    return null;
+  }
+  /** 去掉空步骤：DTO 已拦过一遍，这里兜住未经管道的内部调用 */
+  const cleaned = steps
+    .map((step) => ({ title: step.title.trim(), detail: step.detail.trim() }))
+    .filter((step) => step.title && step.detail);
+  return cleaned.length ? cleaned : null;
 }
 
 /**

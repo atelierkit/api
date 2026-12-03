@@ -71,6 +71,17 @@ describe('WrongQuestionEntity', () => {
     expect(columnOf('lapses')?.default).toBe(0);
   });
 
+  it('解析字段：三列有默认值，思维链可空且不设默认数组', () => {
+    // 注：空字符串 = 暂无解析，前端显示「解析待补」，不必再判 NULL
+    expect(columnOf('errorAnalysis')?.default).toBe('');
+    expect(columnOf('solution')?.default).toBe('');
+    expect(columnOf('solutionSource')?.default).toBe('agent');
+    // 注：intentional NULL —— 空数组会让"没生成"与"生成了但为空"混在一起
+    expect(columnOf('thinkingChain')?.nullable).toBe(true);
+    expect(columnOf('thinkingChain')?.default).toBeNull();
+    expect(columnOf('thinkingChain')?.type).toBe('jsonb');
+  });
+
   it('(student_id, status, next_review_at) 复合索引服务复习取队列', () => {
     const index = storage.indices.find(
       (item) => item.name === 'idx_teach_wrong_questions_due',

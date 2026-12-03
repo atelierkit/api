@@ -314,4 +314,36 @@ describe('错题详情', () => {
       { key: 'B', text: '2/3' },
     ]);
   });
+
+  it('详情带解析正文，列表只给 hasAnalysis —— 避免 20 条 × 8000 字', async () => {
+    /** 带解析的行 */
+    const row = rowOf({
+      errorAnalysis: '通分时判断错了大小',
+      solution: '先通分到 6，再比较分子。',
+      thinkingChain: [{ title: '通分', detail: '取分母的最小公倍数 6' }],
+      solutionSource: 'agent',
+    });
+
+    const detail = await serviceOf({ row }).service.show(1, 21);
+
+    expect(detail).toMatchObject({
+      errorAnalysis: '通分时判断错了大小',
+      solution: '先通分到 6，再比较分子。',
+      solutionSource: 'agent',
+    });
+    expect(detail.thinkingChain).toHaveLength(1);
+
+    const list = await serviceOf({ rows: [row] }).service.list(1, {});
+
+    expect(list.data[0].hasAnalysis).toBe(true);
+    expect(list.data[0]).not.toHaveProperty('solution');
+  });
+
+  it('没有解析时 hasAnalysis 为 false（列表据此标「解析待补」）', async () => {
+    const { service } = serviceOf({ rows: [rowOf()] });
+
+    const list = await service.list(1, {});
+
+    expect(list.data[0].hasAnalysis).toBe(false);
+  });
 });

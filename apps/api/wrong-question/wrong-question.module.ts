@@ -6,6 +6,7 @@ import { SharedModule } from '@shared';
 import { CaptureImageEntity } from '../capture/capture-image.entity.js';
 import { StudentModule } from '../student/student.module.js';
 import { CaptureQuestionController } from './capture-question.controller.js';
+import { CaptureTextController } from './capture-text.controller.js';
 import { WrongQuestionController } from './wrong-question.controller.js';
 import { WrongQuestionEntity } from './wrong-question.entity.js';
 import { WrongQuestionQueryService } from './wrong-question.query.service.js';
@@ -29,7 +30,11 @@ import { WrongQuestionStateService } from './wrong-question.state.service.js';
     StudentModule,
     TypeOrmModule.forFeature([WrongQuestionEntity, CaptureImageEntity]),
   ],
-  controllers: [CaptureQuestionController, WrongQuestionController],
+  controllers: [
+    CaptureQuestionController,
+    CaptureTextController,
+    WrongQuestionController,
+  ],
   providers: [
     WrongQuestionService,
     WrongQuestionQueryService,

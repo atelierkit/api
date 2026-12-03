@@ -129,6 +129,76 @@ describe('QuestionBatchDto', () => {
     ).toContain('items.0.causeTags');
   });
 
+  it('解析字段完整载荷通过（错误情况 + 解法 + 思维链）', async () => {
+    expect(
+      await fieldsOf({
+        items: [
+          itemOf({
+            verdict: 'wrong',
+            errorAnalysis: '因式分解后只取了正根，漏掉 x+1=0 这一支。',
+            solution: '$(x-3)(x+1)=0$，故 $x_1=3,\\ x_2=-1$。',
+            thinkingChain: [
+              { title: '识别题型', detail: '一元二次方程，优先因式分解。' },
+              { title: '分别令因式为 0', detail: '两个因式各给一个根。' },
+            ],
+          }),
+        ],
+      }),
+    ).toEqual([]);
+  });
+
+  it('思维链步骤缺正文 → 路径定位到具体第几步', async () => {
+    const fields = await fieldsOf({
+      items: [
+        itemOf({
+          thinkingChain: [
+            { title: '第一步', detail: '正文' },
+            { title: '第二步', detail: '  ' },
+          ],
+        }),
+      ],
+    });
+
+    expect(fields.map((field) => field.field)).toContain(
+      'items.0.thinkingChain.1.detail',
+    );
+  });
+
+  it('思维链超过步数上限被拒绝', async () => {
+    const fields = await fieldsOf({
+      items: [
+        itemOf({
+          thinkingChain: Array.from({ length: 21 }, (_, index) => ({
+            title: `第 ${index + 1} 步`,
+            detail: '正文',
+          })),
+        }),
+      ],
+    });
+
+    expect(fields.map((field) => field.field)).toContain(
+      'items.0.thinkingChain',
+    );
+  });
+
+  it('解析来源只认枚举值', async () => {
+    expect(
+      (await fieldsOf({ items: [itemOf({ solutionSource: 'ai' })] })).map(
+        (f) => f.field,
+      ),
+    ).toContain('items.0.solutionSource');
+  });
+
+  it('错误情况超长被拦下（它只该写"错在哪"，不是第二份解法）', async () => {
+    expect(
+      (
+        await fieldsOf({
+          items: [itemOf({ errorAnalysis: '错'.repeat(2001) })],
+        })
+      ).map((f) => f.field),
+    ).toContain('items.0.errorAnalysis');
+  });
+
   it('选项必须是对象数组（字符串会被逐项报错，路径定位到第几个选项）', async () => {
     const fields = await fieldsOf({
       items: [itemOf({ options: ['A', 'B'] })],

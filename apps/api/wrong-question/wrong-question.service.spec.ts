@@ -327,3 +327,158 @@ describe('题干不完整（待重拍）', () => {
     expect(captureRepository.update).not.toHaveBeenCalled();
   });
 });
+
+describe('自动确认', () => {
+  it('高置信度的明确错题 → confirmed，复习时间排到次日 0 点，operate 记 auto-confirm', async () => {
+    // 注 1：时间点用 `Date.UTC` 显式给，不能用 `new Date(2026, 11, 2, 19)` ——
+    // 后者按**运行环境的本地时区**解释，本机 GMT+8 下恰好对，CI 的 UTC 下会差 8 小时，
+    // 断言必然失败（2026-12-02 实测踩中）。
+    // 注 2：`startOfNextDay` 固定按 +08:00 计算，所以"北京时间 12-03 00:00"= UTC 12-02 16:00。
+    vi.useFakeTimers();
+    vi.setSystemTime(Date.UTC(2026, 11, 2, 11, 0, 0));
+    try {
+      const { service, questionRepository } = serviceOf();
+      /** 入库列 */
+      const columns = () =>
+        questionRepository.insert.mock.calls[0][0] as unknown as {
+          status: string;
+          nextReviewAt?: number;
+          update: { operate: string };
+        };
+
+      const result = await service.upsertBatch(
+        1,
+        1,
+        batchOf(itemOf({ seq: 1, verdict: 'wrong', confidence: 0.9 })),
+        88,
+      );
+
+      expect(result).toEqual([{ id: 31, seq: 1, status: 'confirmed' }]);
+      expect(columns().status).toBe('confirmed');
+      expect(columns().nextReviewAt).toBe(Date.UTC(2026, 11, 2, 16, 0, 0));
+      // 注：能分清"人确认的"与"机器放的"
+      expect(columns().update.operate).toBe('auto-confirm');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('置信度不足或判定不明 → 仍是 draft，且不写复习时间', async () => {
+    const { service, questionRepository } = serviceOf();
+
+    const result = await service.upsertBatch(
+      1,
+      1,
+      batchOf(
+        itemOf({ seq: 1, verdict: 'wrong', confidence: 0.6 }),
+        itemOf({ seq: 2, verdict: 'unknown', confidence: 0.99 }),
+      ),
+      88,
+    );
+
+    expect(result.map((item) => item.status)).toEqual(['draft', 'draft']);
+    const first = questionRepository.insert.mock.calls[0][0] as unknown as {
+      nextReviewAt?: number;
+    };
+    // 注：不写这一列，让实体默认值 0（待复习）生效
+    expect(first.nextReviewAt).toBeUndefined();
+  });
+
+  it('autoConfirm: false 时全部落 draft（供"先看看再入库"）', async () => {
+    const { service } = serviceOf();
+
+    const result = await service.upsertBatch(
+      1,
+      1,
+      {
+        items: [itemOf({ verdict: 'wrong', confidence: 0.99 })],
+        autoConfirm: false,
+      },
+      88,
+    );
+
+    expect(result[0].status).toBe('draft');
+  });
+
+  it('重复提交覆盖既有题时不改状态 —— 已掌握的题不会被打回复习', async () => {
+    const { service, questionRepository } = serviceOf({
+      rows: [rowOf({ id: 21, seq: 1, status: 'mastered' })],
+    });
+
+    const result = await service.upsertBatch(
+      1,
+      1,
+      batchOf(itemOf({ seq: 1, verdict: 'wrong', confidence: 0.99 })),
+      88,
+    );
+
+    expect(result).toEqual([{ id: 21, seq: 1, status: 'mastered' }]);
+    expect(questionRepository.update).toHaveBeenCalledWith(
+      { id: 21 },
+      expect.not.objectContaining({ status: 'confirmed' }),
+    );
+  });
+});
+
+describe('纯文字录入（无图片）', () => {
+  it('不查图片、imageId 落 null，题目归属仍来自 Key', async () => {
+    const { service, questionRepository, captureRepository } = serviceOf();
+
+    const result = await service.createTextBatch(
+      1,
+      batchOf(itemOf({ seq: 0, stem: '老师在课上讲的题' })),
+      88,
+    );
+
+    expect(captureRepository.findOne).not.toHaveBeenCalled();
+    expect(questionRepository.insert).toHaveBeenCalledWith(
+      expect.objectContaining({ studentId: 1, imageId: null, seq: 0 }),
+    );
+    expect(result).toEqual([{ id: 31, seq: 0, status: 'draft' }]);
+  });
+
+  it('与图片链路同一套自动确认规则', async () => {
+    const { service } = serviceOf();
+
+    const result = await service.createTextBatch(
+      1,
+      batchOf(itemOf({ seq: 1, verdict: 'wrong', confidence: 0.8 })),
+      88,
+    );
+
+    expect(result[0].status).toBe('confirmed');
+  });
+
+  it('身份缺失 → 403，且不写库', async () => {
+    const { service, questionRepository } = serviceOf();
+
+    await expect(
+      service.createTextBatch(0, batchOf(itemOf()), 88),
+    ).rejects.toBeInstanceOf(ForbiddenException);
+    expect(questionRepository.insert).not.toHaveBeenCalled();
+  });
+
+  it('批内题号重复仍按 400 拒绝（没有唯一索引兜底，更要在服务层拦）', async () => {
+    const { service, questionRepository } = serviceOf();
+
+    const error = await service
+      .createTextBatch(1, batchOf(itemOf({ seq: 1 }), itemOf({ seq: 1 })), 88)
+      .catch((err: unknown) => err);
+
+    expect((error as { getStatus(): number }).getStatus()).toBe(400);
+    expect(questionRepository.insert).not.toHaveBeenCalled();
+  });
+
+  it('残缺题返回 incomplete，与非文字链路形状一致', async () => {
+    const { service, questionRepository } = serviceOf();
+
+    const result = await service.createTextBatch(
+      1,
+      batchOf(itemOf({ seq: 1, complete: false })),
+      88,
+    );
+
+    expect(result).toEqual([{ id: 0, seq: 1, status: 'incomplete' }]);
+    expect(questionRepository.insert).not.toHaveBeenCalled();
+  });
+});

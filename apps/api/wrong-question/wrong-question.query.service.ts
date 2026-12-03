@@ -11,10 +11,12 @@ import {
   type CauseTag,
   type QuestionStatus,
   type QuestionType,
+  type SolutionSource,
   type Verdict,
 } from './wrong-question.constant.js';
 import {
   type QuestionOption,
+  type ThinkingStep,
   WrongQuestionEntity,
 } from './wrong-question.entity.js';
 import { WrongQuestionQueryDto } from './wrong-question.query.dto.js';
@@ -60,6 +62,13 @@ export interface WrongQuestionView {
   difficulty: number;
   /** 识别置信度 0–1 */
   confidence: number;
+  /**
+   * 是否已有解析内容
+   *
+   * 注：列表接口**不返回**解析正文（`solution` 一条可达 8000 字，20 条就是 160 KB），
+   * 只给这个布尔值供列表标「解析待补」；正文走详情接口。
+   */
+  hasAnalysis: boolean;
   /** 状态 */
   status: QuestionStatus;
   /** 掌握度 0–100 */
@@ -78,6 +87,24 @@ export interface WrongQuestionView {
   createdAt: number;
   /** 更新时间（毫秒） */
   updatedAt: number;
+}
+
+/**
+ * 错题详情视图
+ *
+ * 在列表视图之上补解析正文。拆成两个类型而不是一个：列表一次 20 条，
+ * 把 `solution`（单条可达 8000 字）一起带出去会让响应膨胀十倍，而列表根本不用它 ——
+ * 只需要 `hasAnalysis` 判断要不要提示「解析待补」。
+ */
+export interface WrongQuestionDetailView extends WrongQuestionView {
+  /** 错误情况 */
+  errorAnalysis: string;
+  /** 正确解法 */
+  solution: string;
+  /** 解题思维链 */
+  thinkingChain: ThinkingStep[] | null;
+  /** 解析来源 */
+  solutionSource: SolutionSource;
 }
 
 /**
@@ -110,6 +137,9 @@ export function toWrongQuestionView(
     causeTags: entity.causeTags,
     difficulty: entity.difficulty,
     confidence: entity.confidence,
+    hasAnalysis: Boolean(
+      (entity.solution ?? '').trim() || (entity.errorAnalysis ?? '').trim(),
+    ),
     status: entity.status,
     mastery: entity.mastery,
     masterySource: entity.masterySource,
@@ -119,6 +149,24 @@ export function toWrongQuestionView(
     intervalDays: entity.intervalDays,
     createdAt: entity.create?.at ?? 0,
     updatedAt: entity.update?.at ?? 0,
+  };
+}
+
+/**
+ * 实体转详情视图
+ *
+ * @param entity 错题实体
+ * @returns 含解析正文的详情视图
+ */
+export function toDetailView(
+  entity: WrongQuestionEntity,
+): WrongQuestionDetailView {
+  return {
+    ...toWrongQuestionView(entity),
+    errorAnalysis: entity.errorAnalysis,
+    solution: entity.solution,
+    thinkingChain: entity.thinkingChain,
+    solutionSource: entity.solutionSource,
   };
 }
 
@@ -230,7 +278,7 @@ export class WrongQuestionQueryService {
    * @returns 错题视图
    * @throws NotFoundException 题目不存在或不在可见范围内时抛出（两种情形同一个文案）
    */
-  async show(userId: number, id: number): Promise<WrongQuestionView> {
+  async show(userId: number, id: number): Promise<WrongQuestionDetailView> {
     /** 可见范围 */
     const scope = await this.studentSrv.scopeOf(userId);
     /** 题目 */
@@ -239,6 +287,6 @@ export class WrongQuestionQueryService {
       // 注：不存在与越权共用一条文案，避免"换个 ID 试探就能确认某道题存在"
       throw new NotFoundException('错题不存在');
     }
-    return toWrongQuestionView(entity);
+    return toDetailView(entity);
   }
 }

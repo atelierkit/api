@@ -19,11 +19,18 @@ import {
 // 内部依赖
 import {
   CAUSE_TAGS,
+  ERROR_ANALYSIS_MAX,
   QUESTION_BATCH_MAX,
   QUESTION_TYPES,
+  SOLUTION_MAX,
+  SOLUTION_SOURCES,
+  THINKING_CHAIN_MAX_STEPS,
+  THINKING_STEP_DETAIL_MAX,
+  THINKING_STEP_TITLE_MAX,
   VERDICTS,
   type CauseTag,
   type QuestionType,
+  type SolutionSource,
   type Verdict,
 } from './wrong-question.constant.js';
 
@@ -90,6 +97,33 @@ export class QuestionOptionDto {
   @IsString({ message: '选项文本必须是文本' })
   @MaxLength(500, { message: '选项文本不能超过 500 字' })
   text!: string;
+}
+
+/**
+ * 思维链的一步
+ *
+ * 注：`title` 与 `detail` 都必填。这里与 `errorAnalysis` 的策略不同 ——
+ * 空标题或空正文的"步骤"没有任何信息量，收进来只会在复习页渲染出一行空白；
+ * 而整段解析缺失是可以接受的（前端标「解析待补」）。
+ */
+export class ThinkingStepDto {
+  /** 这一步做什么 */
+  @Transform(trimText)
+  @IsString({ message: '步骤标题必须是文本' })
+  @MinLength(1, { message: '步骤标题不能为空' })
+  @MaxLength(THINKING_STEP_TITLE_MAX, {
+    message: `步骤标题不能超过 ${THINKING_STEP_TITLE_MAX} 字`,
+  })
+  title!: string;
+
+  /** 这一步怎么做、为什么这么做 */
+  @Transform(trimText)
+  @IsString({ message: '步骤正文必须是文本' })
+  @MinLength(1, { message: '步骤正文不能为空' })
+  @MaxLength(THINKING_STEP_DETAIL_MAX, {
+    message: `步骤正文不能超过 ${THINKING_STEP_DETAIL_MAX} 字`,
+  })
+  detail!: string;
 }
 
 /**
@@ -207,6 +241,51 @@ export class QuestionItemDto {
   @Min(0, { message: '置信度取 0–1' })
   @Max(1, { message: '置信度取 0–1' })
   confidence?: number;
+
+  /**
+   * 错误情况
+   *
+   * 注：**故意不定为必填**。图片看不清作答过程时，硬性必填只会让 agent 编一段；
+   * 留空后在列表标「解析待补」，由人工补，比编造安全。
+   */
+  @IsOptional()
+  @Transform(trimText)
+  @IsString({ message: '错误情况必须是文本' })
+  @MaxLength(ERROR_ANALYSIS_MAX, {
+    message: `错误情况不能超过 ${ERROR_ANALYSIS_MAX} 字`,
+  })
+  errorAnalysis?: string;
+
+  /** 正确解法（Markdown + LaTeX） */
+  @IsOptional()
+  @Transform(trimText)
+  @IsString({ message: '正确解法必须是文本' })
+  @MaxLength(SOLUTION_MAX, {
+    message: `正确解法不能超过 ${SOLUTION_MAX} 字`,
+  })
+  solution?: string;
+
+  /**
+   * 解题思维链
+   *
+   * 注：`@ValidateNested({ each: true })` 与 `@Type()` 缺一不可 —— 只写前者，
+   * 数组元素会被当成普通对象放过；只写后者，错误不会被上报。
+   */
+  @IsOptional()
+  @IsArray({ message: '思维链必须是数组' })
+  @ArrayMaxSize(THINKING_CHAIN_MAX_STEPS, {
+    message: `思维链不能超过 ${THINKING_CHAIN_MAX_STEPS} 步`,
+  })
+  @ValidateNested({ each: true })
+  @Type(() => ThinkingStepDto)
+  thinkingChain?: ThinkingStepDto[];
+
+  /** 解析来源，注：agent 不应主动传其它值；留给人工修订通道使用 */
+  @IsOptional()
+  @IsIn(SOLUTION_SOURCES, {
+    message: '解析来源只能是 agent / parent / teacher',
+  })
+  solutionSource?: SolutionSource;
 }
 
 /** 批量提交切题结果 */
@@ -226,6 +305,19 @@ export class QuestionBatchDto {
   @ValidateNested({ each: true })
   @Type(() => QuestionItemDto)
   items!: QuestionItemDto[];
+
+  /**
+   * 是否允许服务端按置信度自动确认
+   *
+   * 注 1：默认 `true` —— 录入即复习，逐条人工确认会让家长在第 3 题放弃。
+   * 注 2：只影响**本次新建**的行。重复提交覆盖既有题时保留原状态，
+   * 否则重识别会把已掌握的题打回待复习（见 `QuestionUpdate` 的注释）。
+   * 注 3：传 `false` 时全部落 `draft`，供"我想先看看再入库"的场景。
+   */
+  @IsOptional()
+  @Transform(toBoolean)
+  @IsBoolean({ message: '自动确认标记必须是真/假' })
+  autoConfirm?: boolean;
 }
 
 /**

@@ -5,7 +5,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Repository } from 'typeorm';
 // 内部依赖
 import { ValidationFailedException } from '../shared/common/validation.exception.js';
 import {
@@ -13,10 +13,11 @@ import {
   CAPTURE_PENDING,
 } from '../capture/capture.constant.js';
 import { CaptureImageEntity } from '../capture/capture-image.entity.js';
+import { startOfNextDay } from '../review/review.schedule.js';
 import { QuestionBatchDto, QuestionItemDto } from './wrong-question.dto.js';
 import { WrongQuestionEntity } from './wrong-question.entity.js';
 import {
-  QUESTION_DRAFT,
+  QUESTION_CONFIRMED,
   QUESTION_INCOMPLETE,
 } from './wrong-question.constant.js';
 import {
@@ -26,6 +27,7 @@ import {
   isUniqueViolation,
   questionInsertOf,
   questionUpdateOf,
+  shouldAutoConfirm,
   splitByComplete,
 } from './wrong-question.util.js';
 
@@ -116,6 +118,8 @@ export class WrongQuestionService {
       reqId,
       at: Date.now(),
     };
+    /** 是否按置信度自动确认，注：默认开 */
+    const autoConfirm = values.autoConfirm ?? true;
     /** 逐题结果，按题号索引 */
     const refsBySeq = new Map<number, QuestionRef>();
     for (const item of accepted) {
@@ -125,12 +129,69 @@ export class WrongQuestionService {
         item.seq,
         exists
           ? await this.overwrite(exists, item, context)
-          : await this.createOne(item, context),
+          : await this.createOne(item, context, autoConfirm),
       );
     }
     if (refsBySeq.size) {
       // 注：一道题都没入库（整页都要重拍）时不推进图片状态 —— 图片还没处理完
       await this.markParsed(image, context);
+    }
+    return values.items.map(
+      (item) =>
+        refsBySeq.get(item.seq) ?? {
+          // 题干不完整：不入库，只在响应里标出来，进「待重拍」
+          id: 0,
+          seq: item.seq,
+          status: QUESTION_INCOMPLETE,
+        },
+    );
+  }
+
+  /**
+   * 纯文字录入（无图片）
+   *
+   * 用于"老师在课上讲的题""学生口述的题"这类没有照片的输入，以及家长补录。
+   * 与图片链路共用同一套字段校验、自动确认规则与响应形状，区别只有两点：
+   * 1. `image_id` 落 `null`，不校验归属图片、也不推进图片状态；
+   * 2. **没有内容哈希可去重** —— 每次调用都会新增行。重复提交是"多了一条待丢弃的记录"，
+   *    而不是静默覆盖：没有图片字节就没有稳定的幂等键，与其编一个（如题干哈希，
+   *    改一个字就失效）不如让重复可见、由人丢弃。
+   *
+   * @param studentId Key 绑定的学生ID，注：身份来源，不接受请求体覆盖
+   * @param values 提交内容
+   * @param reqId 请求日志ID
+   * @returns 逐题结果，与 `values.items` 同序
+   * @throws ForbiddenException 守卫没挂上学生身份时抛出
+   * @throws ValidationFailedException 批内题号重复时抛出
+   */
+  async createTextBatch(
+    studentId: number,
+    values: QuestionBatchDto,
+    reqId: number = 0,
+  ): Promise<QuestionRef[]> {
+    if (!studentId) {
+      throw new ForbiddenException('缺少学生身份');
+    }
+    /** 批内重复题号 */
+    const duplicated = duplicateSeqFieldsOf(values.items);
+    if (duplicated.length) {
+      throw new ValidationFailedException(duplicated);
+    }
+    /** 可入库的与待重拍的 */
+    const { accepted } = splitByComplete(values.items);
+    /** 写入上下文，注：没有来源图片 */
+    const context: QuestionWriteContext = {
+      imageId: null,
+      studentId,
+      reqId,
+      at: Date.now(),
+    };
+    /** 是否按置信度自动确认，注：默认开 */
+    const autoConfirm = values.autoConfirm ?? true;
+    /** 逐题结果，按题号索引 */
+    const refsBySeq = new Map<number, QuestionRef>();
+    for (const item of accepted) {
+      refsBySeq.set(item.seq, await this.createOne(item, context, autoConfirm));
     }
     return values.items.map(
       (item) =>
@@ -192,20 +253,29 @@ export class WrongQuestionService {
    *
    * @param item 提交的一道题
    * @param context 身份与审计信息
+   * @param autoConfirm 是否按置信度自动确认，注：只影响新建行
    * @returns 逐题结果
    */
   private async createOne(
     item: QuestionItemDto,
     context: QuestionWriteContext,
+    autoConfirm: boolean,
   ): Promise<QuestionRef> {
+    /** 写入列 */
+    const columns = questionInsertOf(item, context);
+    if (autoConfirm && shouldAutoConfirm(item)) {
+      // 注：确认后次日才进复习队列，与人工确认同一产品决策（见 state.service 的同名逻辑）。
+      // `operate` 记 auto-confirm 而不是 confirm —— 事后要能分清"人确认的"与"机器放的"。
+      columns.status = QUESTION_CONFIRMED;
+      columns.nextReviewAt = startOfNextDay(context.at);
+      columns.update.operate = 'auto-confirm';
+    }
     try {
-      const result = await this.questionRepository.insert(
-        questionInsertOf(item, context),
-      );
+      const result = await this.questionRepository.insert(columns);
       return {
         id: Number(result.identifiers[0].id),
         seq: item.seq,
-        status: QUESTION_DRAFT,
+        status: columns.status,
       };
     } catch (error) {
       if (!isUniqueViolation(error)) {
@@ -213,7 +283,12 @@ export class WrongQuestionService {
       }
       // 并发提交同一张图：另一个请求先插进了同一题，改为覆盖它（结果与串行提交一致）
       const again = await this.questionRepository.findOne({
-        where: { imageId: context.imageId, seq: item.seq },
+        where: {
+          // 注：纯文字录入没有图片，`image_id` 是 NULL —— TypeORM 的 where 不接受
+          // 裸 `null`，必须用 `IsNull()`，否则编译期就报类型不匹配
+          imageId: context.imageId === null ? IsNull() : context.imageId,
+          seq: item.seq,
+        },
       });
       if (!again) {
         throw error;

@@ -10,11 +10,13 @@ import {
 import { CreateEntity, UpdateEntity } from '@shared';
 import {
   QUESTION_DRAFT,
+  SOLUTION_SOURCE_AGENT,
   TYPE_FILL,
   VERDICT_UNKNOWN,
   type CauseTag,
   type QuestionStatus,
   type QuestionType,
+  type SolutionSource,
   type Verdict,
 } from './wrong-question.constant.js';
 
@@ -24,6 +26,19 @@ export interface QuestionOption {
   key: string;
   /** 选项文本 */
   text: string;
+}
+
+/**
+ * 思维链的一步
+ *
+ * 注：用结构化数组而不是一整段 Markdown，是为了将来复习时**分步展示** ——
+ * 先只显示第一步、让学生想下一步该做什么，再展开对照。连续文本做不到这一点。
+ */
+export interface ThinkingStep {
+  /** 这一步做什么，一句话 */
+  title: string;
+  /** 这一步怎么做、为什么这么做（含依据与易错点） */
+  detail: string;
 }
 
 /**
@@ -165,6 +180,50 @@ export class WrongQuestionEntity {
     comment: '错因标签',
   })
   causeTags!: CauseTag[];
+
+  /**
+   * 错误情况：学生错在哪一步、为什么错
+   *
+   * 注 1：**不是**错因标签的展开。标签是分类（`calc` / `concept`），这里是定位到
+   * 具体步骤的一句话证据（"因式分解后只取了正根，漏掉 x+1=0 这一支"）。
+   * 注 2：可以为空 —— 图片信息不足时宁可留空、前端标「解析待补」，
+   * 也不要逼 agent 编一段（DTO 因此不定为必填）。
+   */
+  @Column({
+    type: 'text',
+    name: 'error_analysis',
+    default: '',
+    comment: '错误情况',
+  })
+  errorAnalysis!: string;
+
+  /** 正确解法（Markdown + LaTeX），含最终答案 */
+  @Column({ type: 'text', name: 'solution', default: '', comment: '正确解法' })
+  solution!: string;
+
+  /**
+   * 解题思维链
+   *
+   * 注：`null` 表示未生成（老数据或信息不足），空数组视为无效 —— 存 `null` 而不是 `[]`，
+   * 前端只判 `if (chain?.length)` 一处，不必区分"空"与"没有"。
+   */
+  @Column({
+    type: 'jsonb',
+    name: 'thinking_chain',
+    nullable: true,
+    default: null,
+    comment: '解题思维链',
+  })
+  thinkingChain!: ThinkingStep[] | null;
+
+  /** 解析来源（agent / parent / teacher） */
+  @Column({
+    type: 'text',
+    name: 'solution_source',
+    default: SOLUTION_SOURCE_AGENT,
+    comment: '解析来源',
+  })
+  solutionSource!: SolutionSource;
 
   /** 难度 1–5 */
   @Column({ type: 'int', name: 'difficulty', default: 3, comment: '难度' })

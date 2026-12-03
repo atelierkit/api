@@ -1,0 +1,10 @@
+# 学生的图片与解析结果不进版本库
+inbox/*
+!inbox/.gitkeep
+!inbox/done/
+!inbox/done/.gitkeep
+outbox/*
+!outbox/.gitkeep
+
+# 本地覆盖的地址配置（如果想给不同网络各留一份）
+teach.capture.local.json

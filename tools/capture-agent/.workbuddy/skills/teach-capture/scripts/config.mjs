@@ -2,13 +2,14 @@
  * 读取采集配置
  *
  * 两处来源，优先级从高到低：
- * 1. `~/.workbuddy/teach/capture.env` —— 学生端「我的设备」页下载的文件，含地址与密钥；
+ * 1. `~/.workbuddy/teach/` 下的凭据文件 —— 学生端「我的设备」页下载的，含地址与密钥；
+ *    下载名带 Key 前缀（`teach-capture-xxxx.env`，便于区分多台设备），也接受固定的 `capture.env`；
  * 2. 项目根的 `teach.capture.json` —— 只放地址，**不放密钥**（项目可能被提交到 git）。
  *
  * 设计上刻意不支持命令行传 Key：`--key xxx` 会留在 shell 历史与进程列表里，
  * 与"凭据不经过对话"是同一条纪律。
  */
-import { readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,13 +43,54 @@ function parseEnv(text) {
 }
 
 /**
- * 读凭据文件
+ * 定位凭据文件
  *
- * @returns {Record<string, string>} 键值对，文件不存在时为空对象
+ * 学生端下载的文件名带 Key 前缀（`teach-capture-xxxx.env`），所以不能只认固定名：
+ * 1. 有 `capture.env` 就用它；
+ * 2. 否则目录里只有一个 `*.env` 就用它；
+ * 3. 多于一个 → 报错并列出候选。**不猜**：猜错等于拿别人的 Key 往库里写。
+ *
+ * @returns {{ path: string } | { error: string }} 文件路径，或可直接展示给用户的错误
  */
-function readCredentialFile() {
-  /** 凭据文件路径 */
-  const path = join(homedir(), '.workbuddy', 'teach', 'capture.env');
+function credentialFileOf() {
+  /** 凭据目录 */
+  const dir = join(homedir(), '.workbuddy', 'teach');
+  /** 约定名 */
+  const preferred = join(dir, 'capture.env');
+  if (existsSync(preferred)) {
+    return { path: preferred };
+  }
+  /** 目录下的候选 */
+  let names = [];
+  try {
+    names = readdirSync(dir).filter((name) => name.toLowerCase().endsWith('.env'));
+  } catch {
+    names = [];
+  }
+  if (names.length === 1) {
+    return { path: join(dir, names[0]) };
+  }
+  if (names.length > 1) {
+    return {
+      error:
+        `目录 ~/.workbuddy/teach/ 下有多个配置文件（${names.join('、')}）。` +
+        '请只保留要用的那一把，或把它改名为 capture.env。',
+    };
+  }
+  return {
+    error:
+      '没有找到访问密钥。请到学生端「我的设备」生成一把 Key，下载后把文件放进 ' +
+      '~/.workbuddy/teach/ 目录（不要贴进对话）。',
+  };
+}
+
+/**
+ * 读 KEY=VALUE 文件
+ *
+ * @param {string} path 文件路径
+ * @returns {Record<string, string>} 键值对，读取失败时为空对象
+ */
+function readEnvFile(path) {
   try {
     return parseEnv(readFileSync(path, 'utf8'));
   } catch {
@@ -80,8 +122,13 @@ function readProjectBase() {
  * @throws {Error} 地址或密钥缺失时抛出
  */
 export function loadConfig() {
+  /** 凭据文件位置 */
+  const located = credentialFileOf();
+  if ('error' in located) {
+    throw new Error(located.error);
+  }
   /** 凭据文件内容 */
-  const file = readCredentialFile();
+  const file = readEnvFile(located.path);
   /** 后端地址 */
   const apiBase = (file.TEACH_API_BASE || readProjectBase() || '').replace(/\/+$/, '');
   /** 访问密钥 */
@@ -90,13 +137,13 @@ export function loadConfig() {
   if (!apiBase) {
     throw new Error(
       '没有配置后端地址。请在项目根的 teach.capture.json 里填 baseUrl，' +
-        '或把「我的设备」页下载的 capture.env 放到 ~/.workbuddy/teach/ 下。',
+        '或确认「我的设备」页下载的文件里 TEACH_API_BASE 有值。',
     );
   }
   if (!apiKey) {
     throw new Error(
-      '没有找到访问密钥。请到学生端「我的设备」生成一把，下载 capture.env，' +
-        '放到 ~/.workbuddy/teach/ 目录（不要贴进对话）。',
+      `配置文件里没有 TEACH_API_KEY：${located.path}。` +
+        '请到学生端「我的设备」重新生成一个并下载（不要贴进对话）。',
     );
   }
   return { apiBase, apiKey };

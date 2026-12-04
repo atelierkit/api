@@ -18,7 +18,8 @@ description: 把错题图片（或口头描述的题）整理成结构化错题�
 node .workbuddy/skills/teach-capture/scripts/ping.mjs
 ```
 
-输出「已连接：某某」才继续。失败就停下，把错误原文告诉用户 —— 多数是 `capture.env` 没放对位置。
+输出「已连接：某某」才继续。失败就停下，把错误原文告诉用户 —— 多数是凭据文件没放对位置
+（`~/.workbuddy/teach/` 下没有 `.env`）。
 **不要**在自检失败时继续识别：白费一次模型调用，用户还会以为系统坏了。
 
 ### 1. 拿到图片
@@ -100,9 +101,9 @@ node .workbuddy/skills/teach-capture/scripts/submit.mjs --text outbox/xxx.json
 
 ## 禁止事项
 
-- **不要把 Key 写进任何输出、文件或对话**；`capture.env` 的内容不要复述；
+- **不要把 Key 写进任何输出、文件或对话**；凭据文件的内容不要复述；
 - 不要让用户在对话里粘贴 Key。若用户已经贴了，提醒他去「我的设备」撤销并重新生成；
-- 不要修改 `~/.workbuddy/teach/capture.env`；
+- 不要修改 `~/.workbuddy/teach/` 下的凭据文件；
 - 不要跳过 `ping` 与 `validate`。
 
 ## 失败处理

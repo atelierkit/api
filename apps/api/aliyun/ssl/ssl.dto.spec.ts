@@ -62,12 +62,14 @@ describe('ssl.dto', () => {
       expect(dto.ShowSize).toBe(20);
     });
 
-    it('页码从 1 起、每页不超过 100（订单上万条，放大只会更容易 503）', async () => {
+    it('页码从 1 起、每页不超过 1000（阿里云单次查询的实际上限）', async () => {
       expect(await fieldsOf(SslListDto, { CurrentPage: 0 })).toEqual([
         'CurrentPage',
       ]);
-      expect(await fieldsOf(SslListDto, { ShowSize: 101 })).toEqual(['ShowSize']);
-      expect(await fieldsOf(SslListDto, { ShowSize: 100 })).toEqual([]);
+      expect(await fieldsOf(SslListDto, { ShowSize: 1001 })).toEqual([
+        'ShowSize',
+      ]);
+      expect(await fieldsOf(SslListDto, { ShowSize: 1000 })).toEqual([]);
     });
   });
 

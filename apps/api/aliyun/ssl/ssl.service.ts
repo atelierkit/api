@@ -255,6 +255,9 @@ export class SslService {
       const body = await this.apiSrv.ssl(id, 'ListUserCertificateOrder', {
         ...plainOf(query),
         OrderType: 'BUY',
+        // 注：显式补默认值，不依赖服务端的默认分页
+        CurrentPage: query.CurrentPage ?? 1,
+        ShowSize: query.ShowSize ?? 10,
       });
       return {
         total: typeof body.TotalCount === 'number' ? body.TotalCount : 0,

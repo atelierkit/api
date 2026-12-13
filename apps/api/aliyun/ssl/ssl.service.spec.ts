@@ -221,7 +221,7 @@ describe('SslService', () => {
   });
 
   describe('orders', () => {
-    it('固定 OrderType=BUY（CPACK 是资源包，该账号恒 0 条）', async () => {
+    it('固定 OrderType=BUY，并带上分页参数（CPACK 是资源包，该账号恒 0 条）', async () => {
       /** 被测服务与替身 */
       const { service, apiSrv } = serviceOf();
       apiSrv.ssl.mockResolvedValueOnce({
@@ -231,15 +231,43 @@ describe('SslService', () => {
 
       /** 返回结果 */
       const result = await service.orders(3, { Status: 'PAYED' });
+      expect(apiSrv.ssl).toHaveBeenCalledTimes(1);
       expect(apiSrv.ssl).toHaveBeenCalledWith(3, 'ListUserCertificateOrder', {
         Status: 'PAYED',
         OrderType: 'BUY',
+        CurrentPage: 1,
+        ShowSize: 10,
       });
+      expect(result.total).toBe(1);
       expect(result.items[0]).toMatchObject({
         instanceId: 'cas-cn-45912cyfl19k',
         orderId: 1855371,
         status: 'EXPIRED',
       });
+    });
+
+    it('最大档位 1000 条也只发一次请求（不做分批聚合）', async () => {
+      /** 被测服务与替身 */
+      const { service, apiSrv } = serviceOf();
+      apiSrv.ssl.mockResolvedValueOnce({
+        TotalCount: 13833,
+        CertificateOrderList: [ORDER_RAW],
+      });
+
+      /** 返回结果 */
+      const result = await service.orders(3, {
+        Status: 'PAYED',
+        CurrentPage: 2,
+        ShowSize: 1000,
+      });
+      expect(apiSrv.ssl).toHaveBeenCalledTimes(1);
+      expect(apiSrv.ssl).toHaveBeenCalledWith(3, 'ListUserCertificateOrder', {
+        Status: 'PAYED',
+        OrderType: 'BUY',
+        CurrentPage: 2,
+        ShowSize: 1000,
+      });
+      expect(result.total).toBe(13833);
     });
   });
 

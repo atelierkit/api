@@ -240,6 +240,11 @@ export class SslService {
   /**
    * 获取订单列表
    *
+   * 注 1：`OrderType` 必须显式传 **`BUY`**。实测（2026-12-13）该账号
+   * `CPACK` 恒 0 条、`BUY` 与「不传」都是 13939 条 —— `CPACK` 是「证书资源包」，
+   * 免费额度订单属于「售卖订单」，用 `CPACK` 查订单页永远是空的
+   * 注 2：不依赖「不传时的默认值」 —— 默认行为由服务端决定，显式传才不会被它改掉
+   *
    * @param id 密钥ID
    * @param query 查询条件
    * @returns 订单列表与总数
@@ -249,7 +254,7 @@ export class SslService {
       /** 接口响应 */
       const body = await this.apiSrv.ssl(id, 'ListUserCertificateOrder', {
         ...plainOf(query),
-        OrderType: 'CPACK',
+        OrderType: 'BUY',
       });
       return {
         total: typeof body.TotalCount === 'number' ? body.TotalCount : 0,

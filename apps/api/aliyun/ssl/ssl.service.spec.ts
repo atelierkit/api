@@ -221,7 +221,7 @@ describe('SslService', () => {
   });
 
   describe('orders', () => {
-    it('固定 OrderType=CPACK（与证书列表共用接口但字段集不同）', async () => {
+    it('固定 OrderType=BUY（CPACK 是资源包，该账号恒 0 条）', async () => {
       /** 被测服务与替身 */
       const { service, apiSrv } = serviceOf();
       apiSrv.ssl.mockResolvedValueOnce({
@@ -233,7 +233,7 @@ describe('SslService', () => {
       const result = await service.orders(3, { Status: 'PAYED' });
       expect(apiSrv.ssl).toHaveBeenCalledWith(3, 'ListUserCertificateOrder', {
         Status: 'PAYED',
-        OrderType: 'CPACK',
+        OrderType: 'BUY',
       });
       expect(result.items[0]).toMatchObject({
         instanceId: 'cas-cn-45912cyfl19k',

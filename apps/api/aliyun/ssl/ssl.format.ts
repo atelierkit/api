@@ -174,7 +174,7 @@ export function certItemOf(raw: Record<string, unknown>): SslCertItem {
 /**
  * 归一化订单条目
  *
- * @param raw 阿里云 `CertificateOrderList` 里的原始条目（`OrderType=CPACK` / `BUY`）
+ * @param raw 阿里云 `CertificateOrderList` 里的原始条目（`OrderType=BUY`）
  * @returns 订单列表项
  */
 export function orderItemOf(raw: Record<string, unknown>): SslOrderItem {
